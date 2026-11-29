@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Biztonsági hiba / Security issue
+    url: https://mtxszamla.hu
+    about: "Ne nyisson Issue-t: írjon az info@mtxszamla.hu címre (SECURITY.md). / Do not open an Issue: write to info@mtxszamla.hu (SECURITY.md)."

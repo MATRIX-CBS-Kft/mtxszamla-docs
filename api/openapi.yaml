@@ -1,0 +1,2556 @@
+# Generált fájl — forrás: mtxszamla.hu 0.31.0. Ne szerkessze kézzel.
+
+# mtxszamla — Külső REST API v1 (PLAN.md 11.)
+# Kézzel karbantartott OpenAPI 3.1 specifikáció.
+# Minden végpont-változás EZT a fájlt és a docs/api/API-INTEGRACIOS-DOKUMENTACIO.md kézikönyvet is frissíti
+# (NGM 10. § (3): a program csak dokumentált funkciót hajthat végre).
+openapi: 3.1.0
+
+info:
+  title: mtxszamla External API
+  version: 0.31.0
+  description: |
+    NAV-kompatibilis számlázó API külső rendszereknek (webáruház, foglalási
+    rendszer, saját ügyviteli szoftver).
+
+    > Az `info.version` a **telepített program verziója** (release-enként
+    > változik). Az API főverziója `v1` (az útvonal része); a kézikönyv kiadása
+    > a `docs/api/API-INTEGRACIOS-DOKUMENTACIO.md` fejlécében áll. A dokumentum
+    > kanonikus forrása a számlázó *API-kapcsolatok* oldalának letöltése — az
+    > mindig a telepített kóddal egyező változatot adja. Integrációhoz az onnan
+    > átadott példányt használja, ne korábbi mentést.
+
+    ## Kötelező forrásmegjelölés
+    Az API-t használó projekt nyilvános felületének minden oldalán, a láblécben
+    — a SimplePay-logó mintájára — kötelező az MTX Számla jelvénye a
+    `https://mtxszamla.hu` címre mutató linkkel (jelvények és beillesztendő kód:
+    `https://mtxszamla.hu/gepi-hozzaferes#jelveny`; részletek: a kézikönyv 10.6
+    pontja).
+
+    ## Hitelesítés
+    Sanctum Bearer token, amely pontosan **egy céghez** kötött: a token
+    kizárólag a saját cégének adatait éri el (más cég erőforrása 404-et ad).
+    A kulcsot a **cég adminja** adja ki az *API-kapcsolatok* felületen
+    (szuperadmin a cégváltóval bármely cégnél), scope-okkal (lásd
+    `securitySchemes`). A kulcs formátuma `mtx_test_…` / `mtx_live_…`, és csak
+    **egyszer** (létrehozáskor/rotációkor) jelenik meg. A `GET /ping` végponttal
+    a kulcs bármikor ellenőrizhető (cég, mód, scope-ok, kliens-tesztmód).
+
+    ## IP-korlát
+    Az éles telepítésen minden kulcshoz IP-engedélylista tartozik: a hívás
+    kizárólag a kapcsolatnál rögzített címekről fogadható el, más címről `403`
+    `ip-not-allowed` a válasz (nem újrapróbálandó). A rögzített cím a hívó szerver
+    **kimenő (forrás-) IP-címe** — nem a kliens domainjének A/AAAA rekordja:
+    CDN/proxy mögött a kettő eltér. Ha a hívó szervernek IPv4 és
+    IPv6 címe is van, mindkettőt be kell jelenteni (a kimenő protokoll
+    hívásonként eltérhet); tartomány (CIDR) is megadható. A `/ping`
+    `ip_restriction` mezője adja, hogy a telepítésen érvényes-e a korlát
+    (`enforced` | `disabled` — utóbbi kizárólag fejlesztői rendszeren).
+    Szerverköltözés vagy IP-változás előtt az üzemeltetőnek szólni kell: a lista
+    bővítése azonnal hatályos, kulcscserét nem igényel.
+
+    ## Üzemmódok és bizonylattípusok — a teljes szabályrendszer
+    A kimenet két tengelyen dől el; **főszabály: tesztelés közben — akár a
+    számlázó, akár a kapcsolódó projekt tesztel — éles számla soha nem
+    készülhet.** Kétes állapotban az eredmény mindig a kisebb kockázatú
+    bizonylat (teszt-számla vagy piszkozat), sosem az éles.
+
+    **1. tengely — effektív üzemmód (`test` | `live`):** a kulcs típusának és a
+    cég üzemmódjának eredője — a cég tesztüzeme éles kulccsal sem kerülhető meg:
+    - **TESZT kulcs** (`mtx_test_…`) → mindig `test`, éles módú cégen is;
+    - **éles kulcs** (`mtx_live_…`) → a cég **aktuális** üzemmódját követi
+      (teszt módú cégnél az éles kulcs is `test`).
+
+    Minden válasz `X-Mtx-Mode` fejléce, a `/ping` `mode` mezője és a bizonylatok
+    `mode` mezője ezt az effektív módot adja. `test` effektív módban a bizonylat
+    **TESZT-számla**: külön, `TESZT-` előtagú sorszámkör, NAV **teszt**
+    adatszolgáltatás, PDF és e-mail — a két környezet nem keveredik (kritikus
+    invariáns #8). A cég üzemmódját a számlázó szuperadminja váltja; a kulcs
+    típusa a kiadáskor dől el (mód-váltás = új kulcs).
+
+    **2. tengely — kliens-tesztmód (draft-only kulcs):** a kulcs külön
+    kapcsolója a **kapcsolódó projekt** tesztelésére, amikor a számlázó már
+    **éles** üzemben fut. Kizárólag `live` effektív módban hatásos — `test`
+    effektív módban a bizonylat amúgy is TESZT-számla, ezért ott a kapcsolónak
+    nincs további hatása.
+
+    ### Döntési tábla (`finalize=true` kérésre)
+    | Effektív mód (`X-Mtx-Mode`) | Kliens-tesztmód | Eredmény |
+    |---|---|---|
+    | `test` | ki | **TESZT-számla** — TESZT sorszámkör, NAV teszt, PDF, e-mail |
+    | `test` | be | **TESZT-számla** — a kapcsoló `test` módban hatástalan |
+    | `live` | ki | **ÉLES számla** — éles sorszám, NAV adatszolgáltatás, e-mail |
+    | `live` | be | **Számla: PISZKOZAT; díjbekérő: véglegesíthető** — számlánál `draft_only: true` + `X-Mtx-Draft-Only: 1`; nincs sorszám, NAV, e-mail, fizetési link |
+
+    Éles számla tehát **kizárólag** akkor készül, ha az effektív mód `live` ÉS
+    a kliens-tesztmód ki van kapcsolva.
+
+    **Precedencia-elv: a kapcsolathoz beállított szabály mindig erősebb a kérésnél.** A
+    kérésenkénti `finalize` mező a fiók szabályain belül dönt, felülírni nem
+    tudja őket: kliens-tesztmódban a `finalize: true` sem véglegesít számlát.
+    A díjbekérő kivétel: DBK-sorszámot, PDF-et és kérésre e-mailt kaphat, NAV nélkül. A
+    `finalize: false` (vagy elhagyott `finalize`) nem a szabály felülírása, hanem a
+    hívó kért piszkozata — a korlátozó irányba mindig szabad eltérni. Csendes
+    eltérés nincs: ütközéskor a válasz `is_finalized`, legfelső szintű `draft_only`
+    és `X-Mtx-Draft-Only` fejléc szinten is jelzi az eredményt.
+
+    ## Kliens-tesztmód (draft-only kulcs) — részletek
+    Célja: a kapcsolódó projekt tesztelése közben ne születhessen éles számla,
+    ugyanakkor a számlázóban látható és ellenőrizhető maradjon, milyen számla
+    készült volna. Aktív (effektív) kliens-tesztmódban a számlalétrehozó
+    hívások a számlát teljesen elkészítik (validáció, összegek), de
+    kizárólag **piszkozat** jön létre — sorszám, NAV-adatszolgáltatás, e-mail
+    és fizetési link nélkül; a véglegesített bizonylatot módosító hívások
+    (storno, kiegyenlítés) `403`-at adnak (`code: draft-only-mode`).
+
+    **Aktiválás:** a kapcsolót az API-n keresztül NEM lehet állítani — a
+    számlázó felületén, a kulcs beállításainál kapcsolható (*Rendszer →
+    API-kapcsolatok → kulcs szerkesztése → Kliens-tesztmód*), kulcs-csere
+    nélkül. **A kliens-projekt a teszteléshez ezt igényelje a cég
+    adminisztrátorától** (illetve az MTX Számla üzemeltetőjétől), a tesztelés
+    lezárásakor pedig a kikapcsolását — utána ugyanaz a kulcs élesben számláz.
+
+    **Detektálás és integrátori kötelezettségek:** effektíven aktív
+    tesztmódban a számlaválasz `X-Mtx-Draft-Only: 1` fejlécet kap, a
+    létrehozó/véglegesítő válaszok — az idempotens `duplicate: true`
+    visszajátszásokat is beleértve — legfelső szintű `draft_only: true` mezőt.
+    A `draft_only: true` bizonylat NEM kezelhető éles számlaként: nincs
+    sorszáma, NAV-státusza és PDF-je (a `GET /invoices/{id}/pdf` `404`).
+    A díjbekérő létrehozási/véglegesítési válaszában `draft_only: false`,
+    és nincs `X-Mtx-Draft-Only: 1` fejléc; a `/ping` továbbra is jelzi a kulcsszabályt.
+    A kliens-tesztmódban készült számlapiszkozat MEGJELÖLT marad: a kapcsoló
+    kikapcsolása után az azonos `external_reference`-szel ismételt kérés
+    (vagy a `POST /invoices/{id}/finalize`) nem véglegesíti némán, hanem
+    `409`-et ad (`code: draft-only-artifact`) — éles bizonylathoz új
+    referenciával kell friss kérést küldeni, a teszt-piszkozat a felületen
+    véglegesíthető vagy törölhető.
+    A `/ping` válasz `draft_only` (nyers kulcs-beállítás) és
+    `draft_only_effective` (a ténylegesen érvényesülő döntés) mezőt ad.
+    **Élesítés előtt kötelező** a `/ping`-gel ellenőrizni: `mode: live` ÉS
+    `draft_only_effective: false`.
+
+    ## A kiállítás kelte (issue_date)
+    A kelt a KIÁLLÍTÁS NAPJA — Áfa tv. 169. § a): a számla kibocsátásának
+    kelte a tényleges kibocsátás napja, és a NAV a sorszám-kronológiát is
+    ehhez méri. Ezért az `issue_date`-et a szerver adja: a piszkozaton a mai
+    nap áll, a véglegesítés (`finalize: true` vagy `POST /invoices/{id}/finalize`)
+    a VÉGLEGESÍTÉS napjára bélyegzi. A mező a kérésekben **elhagyható**; ha a
+    hívó mégis küldi, csak a mai nap fogadható el, minden más érték `422`
+    (`issue_date_not_today`) — csendes felülírás nincs. A válaszok
+    `issue_date` mezője a bélyegzett értéket adja. A teljesítés
+    (`fulfillment_date`) és a fizetési határidő (`payment_due_date`) továbbra
+    is a hívó adata. A `/ping` válasz `issue_date_policy: server_stamped`
+    mezője ezt gépi olvasásra is jelzi.
+
+    ## Idempotencia
+    A bizonylat-létrehozó végpontok `external_reference` mezője
+    **idempotencia-kulcs**: azonos referenciájú ismételt kérés nem duplikál —
+    a meglévő bizonylatot adja vissza `200` státusszal és `duplicate: true`
+    jelöléssel (első létrehozás: `201`, `duplicate: false`). Kötelezővé tétele
+    az `api.require_external_reference` kapcsolóval hangolható (alap: kötelező).
+
+    ## Összegek és kerekítés
+
+    Tételszinten a MENNYISÉG és az EGYSÉGÁR a bemenet; a nettó/ÁFA/bruttó
+    összeget a szolgáltatás számolja (a kérésben küldött `*_amount` mezők nem
+    hatnak). Két áralap: `net_unit_price` (nettó = menny. × egységár,
+    kerekítve; ÁFA = nettó × kulcs; bruttó = nettó + ÁFA) VAGY
+    `gross_unit_price` (bruttó = menny. × bruttó egységár; nettó =
+    bruttó / (1 + kulcs) kerekítve; ÁFA = bruttó − nettó). A kettő
+    együtt `422`. A tételösszeg HUF-on EGÉSZ forint, devizán 2 tizedes (0.11.0);
+    az egységár HUF-on is lehet tört. A bruttó végösszeg (`gross_total`) a
+    kerekített tételösszegek pontos összege. A fizetendő (`payable_total`)
+    készpénzes HUF-számlán a bruttó 5 Ft-ra kerekítve (MNB-séma), a különbözet
+    a `rounding_difference`; minden más esetben `payable_total = gross_total`.
+    A NAV-adatszolgáltatásban a bruttó szerepel. Az opcionális
+    `expected_gross_total` eltérésnél `422 expected-total-mismatch` a számolt
+    összegekkel — a szerver számol, a kliens alkalmazkodik.
+
+    ## Hibaformátum
+
+    Minden hiba RFC 7807 `application/problem+json` válasz:
+    `type` (a gépi `code`-hoz tartozó dokumentációs URI vagy `about:blank`),
+    `title`, `status`, `detail`, `instance`, `code` (kebab-case gépi hibakód),
+    `request_id` (+ `X-Request-Id` fejléc a kérés-korrelációhoz), és `errors`
+    a validációs hibáknál. Gépi hibakódok: `invalid-api-key` (401 — generikus:
+    hibás, visszavont vagy lejárt kulcs, illetve inaktív szolgáltatói technikai
+    fiók; nem újrapróbálandó), `ip-not-allowed`, `ability-missing`, `rate-limited`,
+    `validation-failed`, `seller-identifiers-invalid` (a KIÁLLÍTÓ cég
+    közösségi adószáma/cégjegyzékszáma hibás a cégprofilban — a válasz `fix`
+    mezője a javítás helyét adja, `errors.seller.*` a mezőket),
+    `invalid-tax-number`, `expected-total-mismatch` (422 — a `computed` mezőben a számolt összegek), `taxpayer-lookup-failed`,
+    `taxpayer-not-configured`,
+    `not-found`, `conflict`, `draft-only-mode`, `draft-only-artifact`,
+    `aszf-acceptance-required` (403 — éles módban az ÁSZF-módosítás türelmi
+    ideje lejárt; csak író hívásra, a lekérdezés működik; a türelmi idő alatt a
+    JSON-válasz felső szintű `warnings` tömbje `aszf-acceptance-pending` elemet ad),
+    `internal-error`.
+
+    ## Rate limit
+    Kapcsolatonként (rotációs láncra együtt) alapból 60 kérés / perc — a
+    kapcsolat egyedi limitje felülírhatja. Túllépéskor `429` + `Retry-After`.
+    Brute force: 10 hibás hitelesítés / 10 perc / IP → 30 perc IP-blokk (a blokk
+    alatt onnan érvényes kulccsal is `429`).
+
+    ## Nyelv
+    A válasz-üzenetek nyelve az `Accept-Language` fejlécből jön
+    (`en` alapértelmezett, `hu` támogatott).
+
+    ## Pénzösszegek
+    Minden pénzösszeg és árfolyam **string** (decimális), SOHA nem
+    lebegőpontos szám.
+  contact:
+    name: MATRIX CBS Kft.
+
+servers:
+  - url: https://mtxszamla.hu/api/v1
+    description: Éles környezet
+
+security:
+  - bearerAuth: []
+
+tags:
+  - name: Connection
+    description: Kapcsolat-önellenőrzés (ping) — a kulcs cége, módja, scope-jai
+  - name: Invoices
+    description: Számla létrehozása, véglegesítése, lekérdezése, sztornója, PDF
+  - name: Payments
+    description: Kiegyenlítés rögzítése (idempotens)
+  - name: Proformas
+    description: Díjbekérő (nem adóügyi bizonylat, NAV-ba nem megy)
+  - name: Taxpayers
+    description: NAV adószám-ellenőrzés (queryTaxpayer, cache-elt)
+  - name: Partners
+    description: Vevő (partner) törzs
+  - name: Products
+    description: Termék / szolgáltatás törzs (csak olvasás)
+  - name: Exchange rates
+    description: MNB középárfolyam lekérdezés
+  - name: Webhooks
+    description: Kimenő webhook események dokumentációja (nem hívható végpont)
+
+paths:
+  /openapi.{format}:
+    get:
+      tags: [Connection]
+      operationId: openapi
+      summary: Az API leírása a futó rendszerből (YAML vagy JSON)
+      security: []
+      description: |
+        **Kulcs nélkül** hívható (throttle mögött). Ugyanezt a leírást adja
+        vissza a telepített kód verziójával: az `info.version` a program
+        (NAV softwareData) verziója, így az integrátor mindig a deployolt
+        felülethez igazodik, nem egy korábban letöltött másolathoz. A
+        `/ping` válasz `openapi_url` mezője erre mutat.
+      parameters:
+        - name: format
+          in: path
+          required: true
+          schema: { type: string, enum: [yaml, json] }
+      responses:
+        '200':
+          description: Az OpenAPI 3.1 leírás
+          content:
+            application/yaml: { schema: { type: string } }
+            application/json: { schema: { type: object } }
+        '404': { description: Ismeretlen formátum }
+
+  /ping:
+    get:
+      tags: [Connection]
+      operationId: ping
+      summary: Kapcsolat-önellenőrzés (a kulcs cége, módja, scope-jai)
+      description: |
+        **Nincs scope-követelmény** — bármely érvényes, cég-kötött kulccsal
+        hívható. Az integrátor egyetlen hívással ellenőrzi, hogy a kulcs él,
+        melyik céghez és üzemmódhoz tartozik, milyen jogosultságai vannak, és
+        aktív-e rajta a kliens-tesztmód. Bizonylatot nem érint. A válasz
+        `X-Mtx-Mode` fejléce is a móddal tér. **Élesítés előtt kötelező
+        ellenőrzés:** `mode: live` ÉS `draft_only_effective: false`.
+      responses:
+        '200':
+          description: A kapcsolat azonossága
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  company:
+                    type: object
+                    properties:
+                      id: { type: integer }
+                      name: { type: string }
+                  mode:
+                    type: string
+                    enum: [test, live]
+                  abilities:
+                    type: array
+                    items: { type: string }
+                  connection_name: { type: string }
+                  draft_only:
+                    type: boolean
+                    description: >-
+                      A kliens-tesztmód NYERS kulcs-beállítása (a kapcsoló
+                      állása), az effektív módtól függetlenül.
+                  draft_only_effective:
+                    type: boolean
+                    description: >-
+                      A ténylegesen érvényesülő kliens-tesztmód — csak `live`
+                      effektív módban lehet true (`test` módban a kapcsoló
+                      hatástalan). Ha true, minden létrehozó hívás piszkozatot ad.
+                  online_payment_available:
+                    type: boolean
+                    description: >-
+                      Használható-e az online fizetés (SimplePay) ezzel a
+                      kulccsal. Opcionális, kikapcsolható szolgáltatás: ha
+                      false, az `online_payment` blokkot küldő kérés 422-vel
+                      elutasításra kerül, és a bizonylat sem jön létre.
+                  seller_ready:
+                    type: boolean
+                    description: >-
+                      A kiállító cég saját azonosítói (közösségi adószám,
+                      cégjegyzékszám) rendben vannak-e. Ha false, minden
+                      bizonylat-kiállító kérés 422 `seller-identifiers-invalid`
+                      választ kap, amíg a cégprofil (Beállítások → Cégadatok)
+                      nincs javítva.
+                  seller_issues:
+                    type: [object, array]
+                    description: >-
+                      A hibalista kiállítói mezőnként (`seller.eu_tax_number`,
+                      `seller.registration_number`); rendben lévő cégnél üres
+                      tömb (`[]`) — a `/ping` példa ezt mutatja.
+                    additionalProperties:
+                      type: array
+                      items: { type: string }
+                  subscription:
+                    type: object
+                    description: >-
+                      Az előfizetés állapota és a bizonylat-keret. Tartalék-sávban
+                      (az utolsó 50 darab) csak sztornó és helyesbítő állítható ki,
+                      kimerült keretnél a kiállítás 422; zárolt cég nem írhat.
+                    properties:
+                      status:
+                        type: string
+                        enum: [trial, active, locked, dormant, exempt]
+                      document_quota:
+                        type: [object, 'null']
+                        description: Mentes cégnél `null`.
+                        properties:
+                          used: { type: integer }
+                          limit: { type: integer }
+                          percent: { type: integer }
+                          reserve_only: { type: boolean }
+                          starts_on: { type: string, format: date }
+                          ends_on: { type: string, format: date }
+                  api_version:
+                    type: string
+                    example: v1
+                  software_version:
+                    type: string
+                    description: A futó program (NAV softwareData) verziója — egyezik az `/openapi.yaml` `info.version` értékével.
+                  openapi_url:
+                    type: string
+                    format: uri
+                    description: A futó rendszer OpenAPI-leírása (`/api/v1/openapi.yaml`).
+                  docs_url:
+                    type: string
+                    format: uri
+                    description: Az integrációs leírás a program súgójában (azonosítás után olvasható).
+                  ip_restriction:
+                    type: string
+                    enum: [enforced, disabled]
+                    description: >-
+                      Érvényesül-e a kulcsra állított IP-engedélylista ezen a
+                      telepítésen. `disabled` kizárólag fejlesztői/teszt
+                      rendszeren fordulhat elő.
+                  issue_date_policy:
+                    type: string
+                    enum: [server_stamped]
+                    description: >-
+                      A kelt-szabály gépi jelzése: a kiállítás keltét a szerver
+                      bélyegzi a véglegesítés napjára; az `issue_date` bemenet
+                      elhagyható, a mai naptól eltérő érték 422 (lásd „A
+                      kiállítás kelte”).
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+
+  /invoices:
+    get:
+      tags: [Invoices]
+      operationId: listInvoices
+      summary: Számlák listázása (szűrőkkel, lapozva)
+      description: Scope — `invoice:read`. Kizárólag a token cégének bizonylatai.
+      parameters:
+        - name: type
+          in: query
+          schema: { $ref: '#/components/schemas/InvoiceType' }
+        - name: payment_status
+          in: query
+          schema: { $ref: '#/components/schemas/PaymentStatus' }
+        - name: partner_id
+          in: query
+          schema: { type: integer }
+        - name: invoice_number
+          in: query
+          description: Sorszám-részletre keres (LIKE)
+          schema: { type: string }
+        - name: external_reference
+          in: query
+          description: Pontos egyezés az idempotencia-kulcsra
+          schema: { type: string, maxLength: 100 }
+        - name: issued_from
+          in: query
+          description: Kiállítás dátuma ettől (YYYY-MM-DD)
+          schema: { type: string, format: date }
+        - name: issued_to
+          in: query
+          description: Kiállítás dátuma eddig (YYYY-MM-DD)
+          schema: { type: string, format: date }
+        - name: finalized
+          in: query
+          description: true = csak véglegesített, false = csak piszkozat
+          schema: { type: boolean }
+        - name: per_page
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 15 }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1 }
+      responses:
+        '200':
+          description: Lapozott számlalista
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Invoice' }
+                  links: { type: object }
+                  meta: { type: object }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    post:
+      tags: [Invoices]
+      operationId: createInvoice
+      summary: Számla létrehozása (piszkozat VAGY azonnali véglegesítés)
+      description: |
+        Scope — `invoice:create`. `finalize=false` (alapértelmezés) esetén
+        piszkozat készül (sorszám nélkül, szabadon szerkeszthető);
+        `finalize=true` esetén a bizonylat azonnal véglegesedik: Áfa tv.
+        169. § validálás → kihagyásmentes sorszám → automatikus NAV
+        adatszolgáltatás (NGM 13/A. §).
+        Kliens-tesztmódú (draft-only) kulcsnál — a kapcsoló csak `live`
+        effektív módban hatásos — a `finalize=true` is csak piszkozatot hoz
+        létre: a válasz legfelső szintű `draft_only: true` mezője és az
+        `X-Mtx-Draft-Only: 1` fejléc jelzi; e-mail és fizetési link nem készül.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InvoiceInput' }
+      responses:
+        '201':
+          description: Új bizonylat létrehozva
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvoiceCreateResponse' }
+        '200':
+          description: |
+            Idempotens visszajátszás — azonos `external_reference` már
+            létezett, a meglévő bizonylat tér vissza (`duplicate: true`).
+            Ha a meglévő bizonylat PISZKOZAT és a kérés `finalize: true`,
+            a rendszer a piszkozatot véglegesíti (folytatásos idempotencia —
+            a korábbi, pl. 422-vel megszakadt véglegesítés így pótolható);
+            már véglegesített bizonylaton semmi nem fut újra (e-mail sem).
+            Kliens-tesztmódban a folytatás sem véglegesít, a válasz
+            `draft_only: true`.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvoiceCreateResponse' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409':
+          description: |
+            `draft-only-artifact` — a hivatkozott piszkozat kliens-tesztmódban
+            készült, a kapcsoló kikapcsolása után API-n nem véglegesíthető:
+            a felületen kell áttekinteni és véglegesíteni/törölni, vagy új
+            `external_reference`-szel friss kérést küldeni.
+            `idempotency-conflict` (ÁSZF 6/A.6) — az `external_reference` már
+            egy ELTÉRŐ tartalmú bizonylathoz tartozik; csak a cégenként
+            bekapcsolt szigorú ismétlésvédelemnél. A válasz
+            `existing_invoice_id` mezője a meglévő bizonylat. A formázás
+            (kulcssorrend, számalak, null/hiányzó mező) nem eltérés; a
+            referencia, a `finalize`, a `send_email`, az `email_template_id`,
+            a `mark_paid`, az `expected_gross_total` és az `issue_date` nem
+            része az összevetésnek. Kikapcsolt módban (alap) az ilyen kérés
+            200 + `duplicate: true`.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '422':
+          description: |
+            Kérés-validációs (`validation-failed`) VAGY belföldi céges vevő
+            érvénytelen adószáma (`invalid-tax-number`, inline buyer + NAV
+            queryTaxpayer) VAGY `finalize=true` mellett nincs a bizonylat
+            devizájával egyező cégbankszámla — átutalásos, nem nulla összegű
+            bizonylatnál (`validation-failed`, `errors.bank_account`).
+            Kiállított bizonylat egyik esetben sem keletkezik és sorszám nem
+            fogy; a `finalize=true` kéréssel létrehozott PISZKOZAT viszont
+            megmarad az `external_reference`-szel, és a javítás után az
+            azonos referenciával ismételt kérés véglegesíti (lásd a 200-as
+            választ).
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                  - { $ref: '#/components/schemas/Problem' }
+                  - type: object
+                    properties:
+                      errors:
+                        type: object
+                        additionalProperties:
+                          type: array
+                          items: { type: string }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /invoices/{id}:
+    get:
+      tags: [Invoices]
+      operationId: getInvoice
+      summary: Számla lekérdezés (státusz + NAV állapot + pdf_url)
+      description: Scope — `invoice:read`.
+      parameters:
+        - $ref: '#/components/parameters/InvoiceId'
+      responses:
+        '200':
+          description: A bizonylat részletei (tételekkel, NAV állapottal)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Invoice' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /invoices/{id}/finalize:
+    post:
+      tags: [Invoices]
+      operationId: finalizeInvoice
+      summary: Piszkozat véglegesítése
+      description: |
+        Scope — `invoice:create`. Sorszám-kiosztás + automatikus NAV
+        adatszolgáltatás. Már véglegesített bizonylatra 409-et ad
+        (`conflict`); kliens-tesztmódban KÉSZÜLT piszkozatra — a kapcsoló
+        kikapcsolása után — szintén 409-et (`draft-only-artifact`), mert a
+        teszt-piszkozat API-n nem véglegesíthető éles számlává.
+        A `send_email` flag a számla e-mail küldését kéri a partner
+        címére (az e-mail modul bekötéséig a kérés naplózódik).
+        Kliens-tesztmódú (draft-only) kulcsnál — csak `live` effektív módban
+        hatásos — a hívás sikeres (200), de a bizonylat PISZKOZAT marad —
+        a válasz legfelső szintű `draft_only: true` mezője és az
+        `X-Mtx-Draft-Only: 1` fejléc jelzi.
+        Díjbekérőnél kivétel: a PROFORMA (vagy régi DRAFT, external_kind=proforma)
+        kizárólag PROFORMA típusként véglegesíthető kliens-tesztmódban is.
+        Ekkor draft_only=false, nincs X-Mtx-Draft-Only fejléc és nincs NAV-beküldés.
+        Előnézethez kötés (ÁSZF 6/A.3): az opcionális `preview_hash` (a
+        piszkozat `GET /invoices/{id}` válaszából) megadva a kiállítást
+        ahhoz az adatállapothoz köti — ha a piszkozat közben megváltozott,
+        409 `preview-stale` (sorszám nem fogy, a válasz `preview_hash`
+        mezője a friss lenyomat). Elhagyva a viselkedés változatlan.
+      parameters:
+        - $ref: '#/components/parameters/InvoiceId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                preview_hash:
+                  type: string
+                  pattern: '^[0-9a-fA-F]{64}$'
+                  description: A jóváhagyott előnézet lenyomata (a piszkozat `preview_hash` mezője); eltérésnél 409 `preview-stale`
+                send_email:
+                  type: boolean
+                  default: false
+                  description: Levél a vevőnek a véglegesítés után, a tárolt PDF-fel (TESZT üzemmódú bizonylatnál hatástalan)
+      responses:
+        '200':
+          description: |
+            A véglegesített bizonylat (kliens-tesztmódban a változatlan
+            piszkozat, draft_only=true jelzéssel)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Invoice' }
+                  draft_only:
+                    type: boolean
+                    description: >-
+                      Effektív kliens-tesztmód (csak `live` módban lehet aktív)
+                      — a bizonylat piszkozat maradt
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: |
+            `conflict` — már véglegesített bizonylat; `draft-only-artifact` —
+            kliens-tesztmódban készült piszkozat; `preview-stale` — a piszkozat
+            a megadott `preview_hash` óta megváltozott, számla nem jött létre
+            (a `preview_hash` mező a friss lenyomat).
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                  - { $ref: '#/components/schemas/Problem' }
+                  - type: object
+                    properties:
+                      preview_hash:
+                        type: string
+                        description: A piszkozat aktuális lenyomata (csak `preview-stale` esetén)
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /invoices/{id}/pdf:
+    get:
+      tags: [Invoices]
+      operationId: getInvoicePdf
+      summary: Tárolt számla-PDF letöltés
+      description: |
+        Scope — `invoice:read`. A véglegesítéskor EGYSZER generált, tárolt
+        PDF-et streameli (bizonylat-megőrzés, 8 év) — a rendszer sosem
+        generálja újra. Piszkozatra, vagy ha a PDF még nem készült el, 404.
+        Elektronikus bélyegző (0.23.0, additív): `sealed` állapotban a
+        bélyegzett példányt adja; az `X-Seal-Status` fejléc mutatja, melyik
+        példány jött.
+      parameters:
+        - $ref: '#/components/parameters/InvoiceId'
+      responses:
+        '200':
+          description: A számlakép PDF
+          headers:
+            X-Seal-Status:
+              description: none | pending | sealed | failed | released_unsealed — `pending` alatt az eredeti PDF jön
+              schema:
+                type: string
+                enum: [none, pending, sealed, failed, released_unsealed]
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /invoices/{id}/storno:
+    post:
+      tags: [Invoices]
+      operationId: stornoInvoice
+      summary: Számla sztornózása (érvénytelenítő okirat)
+      description: |
+        Scope — `invoice:create`. Sztornó számlát készít (minden sor
+        negálva, eredeti hivatkozással) és azonnal véglegesíti; a NAV
+        STORNO adatszolgáltatás automatikusan indul. Az eredeti számla
+        STORNÓZOTT állapotba kerül. Piszkozat / már sztornózott számla: 409.
+        A sztornószámla az eredeti számla API-kapcsolatát örökli: a
+        kapcsolat-kötött kulcs a saját sztornóját lekérdezheti (show, lista
+        `type=STORNO`) és a PDF-jét letöltheti; más kapcsolat kulcsának 404.
+        Kliens-tesztmódú (draft-only) kulccsal — csak `live` effektív módban
+        hatásos — a hívás 403-at ad (`code: draft-only-mode`): kliens-tesztmódú
+        kulcs éles bizonylatot nem módosíthat.
+      parameters:
+        - $ref: '#/components/parameters/InvoiceId'
+      responses:
+        '201':
+          description: A véglegesített sztornószámla
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Invoice' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /invoices/{id}/payments:
+    post:
+      tags: [Payments]
+      operationId: createPayment
+      summary: Kiegyenlítés rögzítése (idempotens)
+      description: |
+        Scope — `payment:create`. Kliens-tesztmódú (draft-only) kulccsal —
+        csak `live` effektív módban hatásos — a hívás 403-at ad
+        (`code: draft-only-mode`). Részkiegyenlítés is rögzíthető; a számla
+        fizetési státusza automatikus (UNPAID → PARTIAL → PAID → OVERPAID).
+        Az `external_reference` (pl. Barion tranzakció-azonosító)
+        **idempotencia-kulcs**: azonos referenciájú ismételt hívás nem
+        duplikál — a már rögzített kiegyenlítés tér vissza 200-zal
+        (`meta.duplicate=true`). Készpénzes mód az API-n nem támogatott
+        (pénztárbizonylat-pár kell — webes felület).
+        **Egyéni vállalkozó és adószámos magánszemély cégnél, bekapcsolt
+        fizetés-eseménysor mellett (0.30.0)** a rögzítés a webes felülettel
+        azonos szabálykészleten megy: túlfizetés
+        csak `confirm_overpayment: true` mellett rögzül (nélküle `422`,
+        `errors.confirm_overpayment`); ugyanazzal az `external_reference`-szel
+        ELTÉRŐ tartalmú ismétlés `409` (`code: payment-request-conflict`);
+        írástiltás alatt álló fizetés-eseménysornál `409`
+        (`code: payment-events-not-available`). Kikapcsolt eseménysornál és más
+        cégformánál a régi út fut (mint a felületen), a `confirm_overpayment`
+        mezőt a szerver figyelmen kívül hagyja.
+      parameters:
+        - $ref: '#/components/parameters/InvoiceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [paid_at, amount, method]
+              properties:
+                paid_at: { type: string, format: date }
+                amount:
+                  type: string
+                  description: Decimális összeg stringként (pl. "12700.00")
+                method:
+                  type: string
+                  enum: [TRANSFER, CARD, VOUCHER, OTHER]
+                  description: CASH az API-n tiltott
+                currency:
+                  type: string
+                  description: Alapértelmezés a számla devizája (egyeznie kell vele)
+                external_reference:
+                  type: [string, 'null']
+                  maxLength: 191
+                  description: Idempotencia-kulcs (Barion/utalás azonosító)
+                confirm_overpayment:
+                  type: boolean
+                  description: >-
+                    A túlfizetés megerősítése. Csak bekapcsolt
+                    fizetés-eseménysorú egyéni vállalkozó és adószámos
+                    magánszemély cégnél értelmezett (0.30.0); máshol figyelmen
+                    kívül marad.
+      responses:
+        '201':
+          description: Új kiegyenlítés rögzítve
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentResponse' }
+        '200':
+          description: Idempotens visszajátszás — a már rögzített kiegyenlítés
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentResponse' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /proformas:
+    get:
+      tags: [Proformas]
+      operationId: listProformas
+      summary: Díjbekérők listázása (szűrőkkel, lapozva)
+      description: |
+        Scope — `proforma:read`. Kizárólag a token cégének **díjbekérői**
+        (PROFORMA típus). A szűrők azonosak a `GET /invoices`-éval.
+      parameters:
+        - name: payment_status
+          in: query
+          schema: { $ref: '#/components/schemas/PaymentStatus' }
+        - name: partner_id
+          in: query
+          schema: { type: integer }
+        - name: external_reference
+          in: query
+          schema: { type: string }
+        - name: issued_from
+          in: query
+          schema: { type: string, format: date }
+        - name: issued_to
+          in: query
+          schema: { type: string, format: date }
+        - name: finalized
+          in: query
+          schema: { type: boolean }
+        - name: per_page
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 15 }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1 }
+      responses:
+        '200':
+          description: Lapozott díjbekérő-lista
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Invoice' }
+                  links: { type: object }
+                  meta: { type: object }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Proformas]
+      operationId: createProforma
+      summary: Díjbekérő létrehozás
+      description: |
+        Scope — `proforma:create`. A kérés-formátum megegyezik a számláéval
+        (`external_reference` idempotencia-kulccsal). Számla és díjbekérő
+        AZONOS `external_reference`-szel is létrehozható (külön bizonylat-fajta).
+        `finalize=true` esetén saját (DBK) sorszámkörben véglegesedik;
+        NAV adatszolgáltatás NEM történik (nem adóügyi bizonylat).
+        Éles kulcs + éles cég + bekapcsolt kliens-tesztmód mellett is
+        véglegesíthető és send_email=true esetén kiküldhető. A válaszban
+        draft_only=false, X-Mtx-Draft-Only fejléc nincs. Számla nem kap kivételt.
+        Ismételt external_reference + finalize=true a meglévő díjbekérő-piszkozatot
+        véglegesíti (200, duplicate=true), a korábbi tesztpiszkozatot is.
+        finalize=false esetén PROFORMA típusú piszkozat készül; is_finalized=false.
+        A régi DRAFT típusú, external_kind=proforma piszkozatok is listázhatók.
+        Online fizetési link kliens-tesztmódban továbbra sem készül.
+        paid_on_issue=true kliens-tesztmódban 403 draft-only-mode választ ad;
+        a tárolt ilyen piszkozat sem véglegesíthető (automatikus kiegyenlítés tiltott).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InvoiceInput' }
+      responses:
+        '201':
+          description: Új díjbekérő létrehozva
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvoiceCreateResponse' }
+        '200':
+          description: Idempotens visszajátszás (azonos external_reference)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvoiceCreateResponse' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /proformas/{id}:
+    get:
+      tags: [Proformas]
+      operationId: getProforma
+      summary: Díjbekérő lekérdezés
+      description: 'Scope — `proforma:read`. Kereszt-eset (másik cég/kapcsolat/mód) → 404.'
+      parameters:
+        - $ref: '#/components/parameters/InvoiceId'
+      responses:
+        '200':
+          description: A díjbekérő részletei
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Invoice' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /proformas/{id}/paid:
+    patch:
+      tags: [Proformas]
+      operationId: markProformaPaid
+      summary: Díjbekérő kiegyenlítettre állítása (idempotens)
+      description: |
+        Scope — `proforma:mark-paid`. A meglévő kiegyenlítés-szolgáltatáson át
+        rögzít fizetést a díjbekérőre. Kliens-tesztmódú (draft-only) kulccsal
+        — csak `live` effektív módban hatásos — a hívás 403-at ad
+        (`code: draft-only-mode`). Az `external_reference`
+        idempotencia-kulcs (ismételt PATCH nem duplikál → `200` +
+        `meta.duplicate=true`). **Készpénz (`CASH`) az API-n tiltott**
+        (pénztárbizonylat-pár kell). Túlfizetésnél `meta.overpaid=true`, de a
+        rögzítés nem tiltott.
+        **Egyéni vállalkozó és adószámos magánszemély cégnél, bekapcsolt
+        fizetés-eseménysor mellett (0.30.0)** a rögzítés a webes felülettel
+        azonos szabálykészleten megy: túlfizetés
+        csak `confirm_overpayment: true` mellett rögzül (nélküle `422`,
+        `errors.confirm_overpayment`); ugyanazzal az `external_reference`-szel
+        ELTÉRŐ tartalmú ismétlés `409` (`code: payment-request-conflict`);
+        írástiltás alatt álló fizetés-eseménysornál `409`
+        (`code: payment-events-not-available`). Kikapcsolt eseménysornál és más
+        cégformánál a régi út fut (mint a felületen), a `confirm_overpayment`
+        mezőt a szerver figyelmen kívül hagyja.
+      parameters:
+        - $ref: '#/components/parameters/InvoiceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [payment_received_at, payment_method, amount]
+              properties:
+                payment_received_at: { type: string, format: date }
+                payment_method:
+                  type: string
+                  enum: [TRANSFER, CARD, VOUCHER, OTHER]
+                  description: CASH az API-n tiltott
+                amount:
+                  type: string
+                  description: Decimális összeg stringként (pl. "12700.00")
+                external_reference:
+                  type: [string, 'null']
+                  maxLength: 191
+                  description: Idempotencia-kulcs
+                confirm_overpayment:
+                  type: boolean
+                  description: >-
+                    A túlfizetés megerősítése. Csak bekapcsolt
+                    fizetés-eseménysorú egyéni vállalkozó és adószámos
+                    magánszemély cégnél értelmezett (0.30.0); máshol figyelmen
+                    kívül marad.
+      responses:
+        '201':
+          description: Új kiegyenlítés rögzítve
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentResponse' }
+        '200':
+          description: Idempotens visszajátszás — a már rögzített kiegyenlítés
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentResponse' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /proformas/{id}/storno:
+    post:
+      tags: [Proformas]
+      operationId: stornoProforma
+      summary: Díjbekérő érvénytelenítése (nincs ellenbizonylat)
+      description: |
+        Scope — `proforma:storno`. Kliens-tesztmódú (draft-only) kulccsal —
+        csak `live` effektív módban hatásos — a hívás 403-at ad
+        (`code: draft-only-mode`). A díjbekérő nem adóügyi bizonylat, ezért
+        sztornó okirat NEM készül: az érvénytelenítés a `stornoed_at` jelölő
+        beállítása magán a díjbekérőn (a díjbekérő kikerül a nyitott
+        követelések közül). **Nem idempotens**: ismételt hívás → `409`
+        (`conflict`). Tiltott (`409`), ha a díjbekérő piszkozat, már
+        érvénytelenített, már készült belőle bizonylat (előleg-/végszámla
+        vagy piszkozat), vagy már van rá rögzített kiegyenlítés.
+        Érvénytelenített díjbekérőre a `PATCH /proformas/{id}/paid` és a
+        `POST /invoices` (`proforma_id`) is `409`-et ad.
+      parameters:
+        - $ref: '#/components/parameters/InvoiceId'
+      responses:
+        '200':
+          description: Az érvénytelenített díjbekérő (`is_stornoed=true`)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Invoice' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /proformas/{id}/advance-invoice:
+    post:
+      tags: [Proformas]
+      operationId: createAdvanceInvoice
+      summary: Előlegszámla a kifizetett díjbekérőből
+      description: |
+        Scope — `invoice:advance` (implikálja az `invoice:create`-et).
+        Áfa tv. 59. §: teljesítés előtti fizetésnél előlegszámla kötelező.
+
+        A vevő és a tételek a **díjbekérőből öröklődnek** — itt csak a
+        származtatás paraméterei adhatók meg. A díjbekérőnek véglegesítettnek
+        és nem érvénytelenítettnek kell lennie (különben `409`).
+
+        **A `finalize` alapértéke `false`.** Az előlegszámla NAV-adatszolgáltatás-
+        köteles, tehát a véglegesítéstől nincs visszaút, csak sztornó — a
+        piszkozat így ellenőrizhető (különösen a teljesítési dátum) a
+        `POST /invoices/{id}/finalize` előtt.
+
+        **Idempotencia**: saját `external_kind = 'advance'` névtér — a hívó
+        UGYANAZT a referenciát használhatja a díjbekérőn és az előlegszámlán is.
+        Ismételt hívás → `200` + `duplicate: true`.
+
+        **Adoptálás**: ha a díjbekérőhöz már tartozik előlegszámla-piszkozat
+        (pl. a SimplePay-fizetés automatikája hozta létre), a végpont AZT veszi
+        át és látja el a kapcsolat-kötéssel — nem készít másodikat.
+
+        Kliens-tesztmódú (draft-only) kulccsal `403` (`code: draft-only-mode`):
+        ott a díjbekérő piszkozat marad, előlegszámla nem származtatható belőle.
+      parameters:
+        - $ref: '#/components/parameters/InvoiceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                external_reference:
+                  type: string
+                  maxLength: 100
+                  description: Idempotencia-kulcs az `advance` névtérben
+                  example: 'SHOP-ADV-4512-1'
+                fulfillment_date:
+                  type: string
+                  format: date
+                  description: |
+                    Az előleg TÉNYLEGES kézhezvételének napja (teljesítés és
+                    fizetési határidő is ez). Elhagyva a díjbekérő kiegyenlítési
+                    dátuma, ennek híján az örökölt dátum marad.
+                  example: '2026-07-20'
+                finalize:
+                  type: boolean
+                  default: false
+                  description: Véglegesítés (sorszám + NAV-adatszolgáltatás indul)
+                send_email:
+                  type: boolean
+                  description: |
+                    A küldési szándék a bizonylaton rögzül (`email_on_finalize`);
+                    a levél a véglegesítés után megy ki — `finalize: false`
+                    mellett is megadható, a későbbi véglegesítés küldi.
+                mark_paid:
+                  type: boolean
+                  description: |
+                    Kiegyenlítettre jelölés a kiállítással egy menetben. Ettől
+                    lesz kitöltve a `paid_at`, amit a NAV `advancePaymentDate`
+                    elsődleges forrásként használ. Csak `finalize: true` mellett.
+                    Bekapcsolt fizetés-eseménysorú egyéni vállalkozó és
+                    adószámos magánszemély cégnél nem kérhető (`422`, `errors.mark_paid`, 0.30.0): ott a fizetést a
+                    kiállítás után a `POST /invoices/{id}/payments` rögzíti.
+                payment_method:
+                  type: string
+                  enum: [TRANSFER, CARD, VOUCHER, OTHER]
+              example:
+                external_reference: 'SHOP-ADV-4512-1'
+                fulfillment_date: '2026-07-20'
+                finalize: true
+                mark_paid: true
+                payment_method: 'TRANSFER'
+      responses:
+        '201':
+          description: Az elkészült előlegszámla (piszkozat vagy véglegesített)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Invoice' }
+                  duplicate: { type: boolean, enum: [false] }
+                  draft_only: { type: boolean }
+        '200':
+          description: Idempotens visszajátszás — a meglévő előlegszámla
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Invoice' }
+                  duplicate: { type: boolean, enum: [true] }
+                  draft_only: { type: boolean }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /advance-invoices:
+    post:
+      tags: [Invoices]
+      operationId: createDirectAdvanceInvoice
+      summary: Közvetlen előlegszámla (díjbekérő nélkül)
+      description: |
+        Scope — `invoice:advance`. Előlegszámla **díjbekérő nélkül**, amikor
+        az előleg már beérkezett (pl. a közvetítő — szallas.hu — a foglalás
+        díját előre átutalja, a vendég napok múlva érkezik). Áfa tv. 59. §:
+        az előlegnél a pénz átvétele a teljesítés — a `fulfillment_date`
+        (a beérkezés napja) ezért KÖTELEZŐ.
+
+        Minden beküldött sor előleg-tételként jön létre — vegyes (előleg +
+        normál tételű) bizonylat nem létezik. (Ennek párja: a `POST /invoices`
+        payloadban a `lines.*.advance_indicator` explicit `422`.)
+
+        **Idempotencia**: közös `external_kind = 'advance'` névtér a
+        `POST /proformas/{id}/advance-invoice` úttal — azonos referenciával
+        a két út sem duplikál. Ismételt hívás → `200` + `duplicate: true`.
+
+        **Részelőleg**: az előlegszámla a ténylegesen beérkezett összegről
+        szól; ha az nem fedi a teljes ellenértéket, a belőle készülő
+        végszámlát (`POST /invoices` + `advance_invoice_ids`)
+        `finalize: false`-szal hozza létre, és a webes szerkesztőben írja át
+        az ügyleti tételeket a teljes értékre a véglegesítés előtt.
+
+        Kliens-tesztmódú (draft-only) kulccsal — csak `live` effektív módban
+        hatásos — a `finalize: true` is csak piszkozatot ad
+        (`draft_only: true` + `X-Mtx-Draft-Only: 1`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdvanceInvoiceInput' }
+      responses:
+        '201':
+          description: Az elkészült előlegszámla (piszkozat vagy véglegesített)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Invoice' }
+                  duplicate: { type: boolean, enum: [false] }
+                  draft_only: { type: boolean }
+        '200':
+          description: Idempotens visszajátszás — a meglévő előlegszámla
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Invoice' }
+                  duplicate: { type: boolean, enum: [true] }
+                  draft_only: { type: boolean }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /taxpayers/{taxNumber}:
+    get:
+      tags: [Taxpayers]
+      operationId: queryTaxpayer
+      summary: NAV adószám-ellenőrzés (queryTaxpayer)
+      description: |
+        Scope — `taxpayer:query`. A NAV Online Számla `queryTaxpayer`
+        hívásának cache-elt eredménye. A cégadat publikus adat, ezért MINDIG a
+        NAV ÉLES nyilvántartásából jön (teszt kulccsal is — a NAV
+        teszt-környezet cégadata elavult pillanatkép). Érvényes adószámra
+        `valid:true` + a publikus cégadatok (a partnertörzs kitöltéséhez);
+        érvénytelenre `valid:false`. NAV-üzemzavar esetén `503`
+        (`taxpayer-lookup-failed`) — átmeneti, később újrapróbálható. Ha a
+        számlázó fiókban nincs beállítva NAV lekérdező-kulcs: `409`
+        (`taxpayer-not-configured`) — nem átmeneti, újrapróbálni felesleges,
+        a rendszer üzemeltetőjének kell jelezni.
+      parameters:
+        - name: taxNumber
+          in: path
+          required: true
+          description: 8- vagy 11-jegyű magyar adószám (kötőjelekkel is)
+          schema: { type: string, pattern: '^[0-9\-]+$' }
+          example: '12345676-2-42'
+      responses:
+        '200':
+          description: A lekérdezés eredménye (valid true/false)
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    properties:
+                      data: { $ref: '#/components/schemas/Taxpayer' }
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          valid: { type: boolean, enum: [false] }
+                          tax_number: { type: string }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409':
+          description: Nincs NAV lekérdező-kulcs a fiókban (taxpayer-not-configured) — nem átmeneti
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '503':
+          description: NAV szolgáltatás nem elérhető (taxpayer-lookup-failed)
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /vat-numbers/{countryCode}/{vatNumber}:
+    get:
+      tags: [Taxpayers]
+      operationId: checkVatNumber
+      summary: EU közösségi adószám ellenőrzése (VIES)
+      description: |
+        Scope — `taxpayer:query`. Az Európai Bizottság VIES-szolgáltatásának
+        cache-elt proxyja (2026-10-02): EU-tagállambeli céges vevő közösségi
+        adószámának érvényessége, és ahol a tagállam kiadja, a bejegyzett név
+        és cím. Jól formázott, de nem létező számra `200` `valid:false`;
+        nem EU-országkód vagy hibás formátum `422` (`vat-number-invalid`);
+        VIES-/tagállami kiesés `503` (`vat-number-lookup-failed`) — átmeneti.
+        A válasz `vat_number` mezője (országprefixes alak) mehet a számla
+        `buyer.eu_tax_number` mezőjébe.
+      parameters:
+        - name: countryCode
+          in: path
+          required: true
+          description: EU-tagállam ISO-kódja (a görög GR és EL is elfogadott)
+          schema: { type: string, pattern: '^[A-Za-z]{2}$' }
+          example: DE
+        - name: vatNumber
+          in: path
+          required: true
+          description: A közösségi adószám, országprefixszel vagy anélkül (szóköz, kötőjel, pont megengedett)
+          schema: { type: string }
+          example: '123456789'
+      responses:
+        '200':
+          description: A VIES-ellenőrzés eredménye (valid true/false)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      valid: { type: boolean }
+                      country_code: { type: string, example: DE }
+                      vat_number: { type: string, example: DE123456789 }
+                      name: { type: [string, 'null'], example: Muster GmbH }
+                      address: { type: [string, 'null'], example: 'Hauptstr. 1, 10115 Berlin' }
+                      request_date: { type: [string, 'null'] }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422':
+          description: Nem EU-tagállami országkód vagy hibás formátum (vat-number-invalid)
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '503':
+          description: A VIES vagy a tagállami nyilvántartás nem elérhető (vat-number-lookup-failed)
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /partners:
+    get:
+      tags: [Partners]
+      operationId: listPartners
+      summary: Partnerek listázása / keresése
+      description: |
+        Scope — `partner:read`. A `tax_number` szűrő kötőjelekkel és
+        anélkül is talál (prefix-egyezés) — tipikus használat: "van-e már
+        partner ezzel az adószámmal" számlázás előtt.
+      parameters:
+        - name: tax_number
+          in: query
+          schema: { type: string }
+        - name: search
+          in: query
+          description: Név-részletre keres
+          schema: { type: string }
+        - name: is_active
+          in: query
+          schema: { type: boolean }
+        - name: per_page
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 15 }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1 }
+      responses:
+        '200':
+          description: Lapozott partnerlista
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Partner' }
+                  links: { type: object }
+                  meta: { type: object }
+    post:
+      tags: [Partners]
+      operationId: createPartner
+      summary: Partner létrehozás
+      description: |
+        Scope — `partner:write`. Belföldi adóalanynál (`type=COMPANY`) az
+        adószám kötelező (8-1-2 formátum, kötőjelekkel vagy anélkül).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PartnerInput' }
+      responses:
+        '201':
+          description: A létrehozott partner
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Partner' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /partners/{id}:
+    patch:
+      tags: [Partners]
+      operationId: updatePartner
+      summary: Partner módosítása (részleges)
+      description: |
+        Scope — `partner:update` (KÜLÖN engedély: a `partner:write` létrehozási
+        jog önmagában nem jogosít módosításra).
+
+        Csak a beküldött mezők változnak, a többi érintetlen marad. Tipikus
+        használat: a végfelhasználó a hívó rendszer saját felületén javítja a
+        címét, és azt a számlázóba is át kell vezetni.
+
+        A MÁR KIÁLLÍTOTT bizonylatokat nem érinti: azok a véglegesítéskor
+        befagyasztott partner-snapshotot tartalmazzák (jogszabályi követelmény).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PartnerInput' }
+      responses:
+        '200':
+          description: A módosított partner
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Partner' }
+        '404':
+          description: Nem létező VAGY másik cég partnere
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /products:
+    get:
+      tags: [Products]
+      operationId: listProducts
+      summary: Termékek / szolgáltatások listázása
+      description: |
+        Scope — `product:read`. A visszakapott `id` a számlasor
+        `product_id` mezőjében használható (autofill).
+      parameters:
+        - name: search
+          in: query
+          description: Név-részletre keres (HU + EN)
+          schema: { type: string }
+        - name: sku
+          in: query
+          schema: { type: string }
+        - name: is_active
+          in: query
+          schema: { type: boolean }
+        - name: per_page
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 15 }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1 }
+      responses:
+        '200':
+          description: Lapozott terméklista
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Product' }
+                  links: { type: object }
+                  meta: { type: object }
+
+  /exchange-rates/{currency}:
+    get:
+      tags: [Exchange rates]
+      operationId: getExchangeRate
+      summary: MNB középárfolyam lekérdezés
+      description: |
+        Scope — `exchange-rate:read`. A kért napra publikált árfolyamot
+        adja; hétvégén/ünnepnapon az utolsó korábban publikált árfolyam
+        érvényes (a válasz `rate_date` mezője a tényleges publikálási nap).
+      parameters:
+        - name: currency
+          in: path
+          required: true
+          schema: { type: string, pattern: '^[A-Za-z]{3}$' }
+          example: EUR
+        - name: date
+          in: query
+          description: Kért nap (YYYY-MM-DD, alapértelmezés — ma)
+          schema: { type: string, format: date }
+      responses:
+        '200':
+          description: Az érvényes árfolyam
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/ExchangeRate' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+webhooks:
+  invoice.finalized:
+    post:
+      tags: [Webhooks]
+      summary: Számla véglegesítve
+      description: |
+        A véglegesítési tranzakció commitja után indul. Kézbesítés a cég
+        aktív, az eseményre feliratkozott webhook végpontjaira, HMAC-SHA256
+        aláírással (lásd `X-Mtx-Signature`): az aláírás a
+        `"<X-Mtx-Timestamp>.<nyers JSON body>"` string felett készül a
+        végpont titkával. Sikertelen (nem-2xx) kézbesítés 5x újrapróbálva,
+        növekvő várakozással.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WebhookEnvelope'
+      responses:
+        '200':
+          description: A fogadó 2xx válasza nyugtázza a kézbesítést
+  invoice.paid:
+    post:
+      tags: [Webhooks]
+      summary: Számla teljesen kiegyenlítve
+      description: |
+        A bizonylat fizetési státusza PAID vagy OVERPAID állapotba váltott
+        (webes VAGY API-s kiegyenlítés hatására). Payload `data` mezői:
+        invoice_id, invoice_number, currency, gross_total, paid_amount,
+        payment_status, paid_at.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WebhookEnvelope'
+      responses:
+        '200':
+          description: A fogadó 2xx válasza nyugtázza a kézbesítést
+  payment_link.paid:
+    post:
+      tags: [Webhooks]
+      summary: SimplePay fizetési link kiegyenlítve
+      description: |
+        A bizonylat fizetési linkjén sikeres SimplePay-fizetés történt
+        (kártya / SZÉP / fizetési kérelem). Payload `data` mezői:
+        invoice_id, invoice_number, invoice_type, external_reference,
+        amount, currency, method (card|szep|rtp), simplepay_transaction_id,
+        paid_at. A bizonylat kiegyenlítése külön invoice.paid webhookot is
+        kivált.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WebhookEnvelope'
+      responses:
+        '200':
+          description: A fogadó 2xx válasza nyugtázza a kézbesítést
+  invoice.email_bounced:
+    post:
+      tags: [Webhooks]
+      summary: Bizonylat vevői levele visszapattant
+      description: |
+        A bizonylat vevői levele végleg nem kézbesíthető. Csak a rendszer
+        levelezőszerverén küldött leveleknél keletkezik, a cég saját
+        SMTP-jén küldötteknél nem. Levelenként egyszer indul. Payload `data`
+        mezői: invoice_id, invoice_number, type, partner_name, email_log_id,
+        bounced_at. A címzett címe nem szerepel benne.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WebhookEnvelope'
+      responses:
+        '200':
+          description: A fogadó 2xx válasza nyugtázza a kézbesítést
+  invoice.sealed:
+    post:
+      tags: [Webhooks]
+      summary: A számla PDF-je elektronikus bélyegzőt kapott
+      description: |
+        0.23.0, additív. A PDF-végpont (`GET /invoices/{id}/pdf`) mostantól a
+        bélyegzett példányt adja. Payload `data` mezői: invoice_id,
+        invoice_number, seal_status (`sealed`), sealed_at, sealed_sha256.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WebhookEnvelope'
+      responses:
+        '200':
+          description: A fogadó 2xx válasza nyugtázza a kézbesítést
+  invoice.email_opened:
+    post:
+      tags: [Webhooks]
+      summary: A vevő megnyitotta a bizonylatot
+      description: |
+        A vevő levelenként először nyitotta meg a levélben kapott megtekintő
+        linket. A levelezők biztonsági ellenőrzői is megnyithatják a linket,
+        ezért ez nem bizonyítja, hogy a vevő elolvasta a bizonylatot. Payload
+        `data` mezői: invoice_id, invoice_number, type, partner_name,
+        email_log_id, opened_at.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WebhookEnvelope'
+      responses:
+        '200':
+          description: A fogadó 2xx válasza nyugtázza a kézbesítést
+  nav.error:
+    post:
+      tags: [Webhooks]
+      summary: NAV adatszolgáltatás hibára futott
+      description: |
+        Egy NAV tranzakció ERROR státuszba került (NGM 13/B. § — kézi
+        pótlás szükséges). Payload `data` mezői: nav_transaction_id,
+        invoice_id, operation, transaction_id, status, validation_result.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WebhookEnvelope'
+      responses:
+        '200':
+          description: A fogadó 2xx válasza nyugtázza a kézbesítést
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: |
+        Sanctum személyes hozzáférési token (cég-kötött), formátuma
+        `mtx_test_…` / `mtx_live_…`. A kulcsot a **cég adminja** adja ki az
+        *API-kapcsolatok* felületen. Scope-ok (ability-k):
+        - `invoice:create` — számla létrehozás, véglegesítés, sztornó
+        - `invoice:read` — számla lekérdezés, listázás, PDF
+        - `invoice:create-from-proforma` — számla díjbekérőből (NORMÁL típus,
+          előleg nélkül; 2026-09-15 előtt FINAL volt) (mellé az
+          `invoice:create` is kell)
+        - `invoice:advance` — előlegszámla díjbekérőből, közvetlen
+          előlegszámla (`POST /advance-invoices`) ÉS előleg(ek)et
+          beszámító végszámla (mellé az `invoice:create` is kell). Egy scope,
+          mert a folyamat oszthatatlan (Áfa tv. 59. §)
+        - `payment:create` — kiegyenlítés rögzítés
+        - `partner:read` / `partner:write` — partner keresés / létrehozás
+        - `partner:update` — meglévő partner módosítása (KÜLÖN engedély: a
+          létrehozási jog önmagában nem jogosít módosításra)
+        - `product:read` — terméklista
+        - `exchange-rate:read` — árfolyam lekérdezés
+        - `proforma:create` — díjbekérő létrehozás
+        - `proforma:read` — díjbekérő lekérdezés / listázás
+        - `proforma:mark-paid` — díjbekérő kiegyenlítettre állítása
+        - `proforma:storno` — díjbekérő érvénytelenítése (nincs ellenbizonylat)
+        - `taxpayer:query` — NAV adószám-ellenőrzés
+
+        A `GET /ping` végpont scope nélkül is hívható bármely érvényes kulccsal.
+
+        TESZT vs ÉLES kulcs: a cég adminja TESZT jelöléssel is kiadhat kulcsot.
+        A TESZT kulccsal létrehozott minden bizonylat a cég éles módjától
+        FÜGGETLENÜL `test` környezetű (a sorszáma TESZT- előtagú, az adatszolgáltatás
+        a NAV TESZT környezetbe megy), és a TESZT kulcs kizárólag `test` bizonylatot
+        lát/kérdez le. Így külső integráció veszélytelenül kipróbálható, mielőtt
+        élesbe váltana. A normál (nem teszt) kulcs a cég AKTUÁLIS módja szerint
+        működik; teszt módú cégnél a normál kulcs is csak tesztet kap (a cég tesztüzeme éles kulccsal sem kerülhető meg).
+
+  parameters:
+    InvoiceId:
+      name: id
+      in: path
+      required: true
+      schema: { type: integer }
+      description: A bizonylat azonosítója (a token cégén belül)
+
+  responses:
+    Unauthenticated:
+      description: Hiányzó vagy érvénytelen token
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Forbidden:
+      description: >-
+        Hiányzó scope / cég-kötés nélküli token / inaktív cég, vagy a hívás nem a
+        kulcshoz bejelentett kimenő IP-címről érkezett (`ip-not-allowed`).
+        A külső API a társas vállalkozás, az egyéni vállalkozó, az adószámos
+        magánszemély, az egyéb adószámos szervezet és az adószámos
+        tulajdonostársi közösség számára érhető el (0.30.0). Társasháznál és nem
+        engedélyezett cégformánál minden hitelesített végpont `403`-at ad
+        (`code: api-not-available-for-legal-form`), a kulcs érvényességétől és
+        scope-jaitól függetlenül.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    NotFound:
+      description: Nem létező VAGY másik céghez tartozó erőforrás
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Conflict:
+      description: >-
+        Érvénytelen bizonylat-állapotátmenet (pl. dupla véglegesítés). A
+        fizetés-végpontokon bekapcsolt fizetés-eseménysorú egyéni vállalkozó és
+        adószámos magánszemély cégnél további két gépi kód (0.30.0):
+        `payment-request-conflict` (azonos `external_reference`, eltérő
+        tartalom) és `payment-events-not-available` (a fizetés-eseménysor
+        írástiltás alatt áll).
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    ValidationError:
+      description: >-
+        Kérés-validációs vagy Áfa tv. 169. § tartalmi hiba; véglegesítéskor
+        ide tartozik a hiányzó, a bizonylat devizájával egyező cégbankszámla
+        is (átutalásos, nem nulla összegű bizonylatnál — `errors.bank_account`)
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  errors:
+                    type: object
+                    additionalProperties:
+                      type: array
+                      items: { type: string }
+    RateLimited:
+      description: Rate limit túllépve (Retry-After fejléccel)
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+
+  schemas:
+    Problem:
+      type: object
+      description: RFC 7807 Problem Details (+ gépi kód és kérés-korreláció)
+      properties:
+        type:
+          type: string
+          description: A gépi kódhoz tartozó dokumentációs URI, vagy 'about:blank'
+          example: 'https://mtxszamla.hu/api/errors/not-found'
+        title: { type: string, example: 'Not Found' }
+        status: { type: integer, example: 404 }
+        detail: { type: string, example: 'The requested resource does not exist.' }
+        instance: { type: string, example: '/api/v1/invoices/42' }
+        code:
+          type: string
+          description: Kebab-case gépi hibakód (stabil, gép által feldolgozható)
+          example: 'not-found'
+        request_id:
+          type: string
+          description: Kérés-korrelációs azonosító (= X-Request-Id fejléc)
+          example: 'req_abc123…'
+
+    InvoiceType:
+      type: string
+      enum: [DRAFT, PROFORMA, ADVANCE, NORMAL, FINAL, STORNO, CORRECTION]
+
+    PaymentStatus:
+      type: string
+      enum: [UNPAID, PARTIAL, PAID, OVERPAID]
+
+    InvoiceInput:
+      type: object
+      description: |
+        A vevő NÉGY módon adható meg (pontosan egy kell): `partner_id` (meglévő
+        törzs-partner), `buyer` (inline vevő — adószám/név alapján dedupál vagy
+        létrehoz), `proforma_id` (számla díjbekérőből, NORMÁL típus — külön
+        `invoice:create-from-proforma` scope), vagy `advance_invoice_ids`
+        (előleg(ek)et beszámító végszámla — külön `invoice:advance` scope).
+        A két utóbbinál a vevő, a tételek és a fejléc a forrás-bizonylat(ok)ból
+        öröklődnek, így `fulfillment_date`/`currency`/`lines` nem kötelező — az
+        `advance_invoice_ids` ág KIVÉTEL: ott a `fulfillment_date` (a
+        szolgáltatás tényleges befejezése) KÖTELEZŐ, a `language` pedig
+        megadható (felülírja az előlegtől örökölt nyelvpárt); a többi
+        fejléc-mező (`currency`, `payment_method`, `notes` …) ott 422. A kiállítás keltét
+        (`issue_date`) EGYIK ágon sem a hívó adja: a szerver bélyegzi a
+        véglegesítés napjára (lásd „A kiállítás kelte”).
+      properties:
+        external_reference:
+          type: string
+          maxLength: 100
+          description: |
+            Hívó rendszer saját referenciája — **idempotencia-kulcs** (ismételt
+            POST ugyanezzel az értékkel nem duplikál). Kötelező, ha
+            `api.require_external_reference=true` (alap).
+        partner_id:
+          type: [integer, 'null']
+          description: A token cégének aktív partnere (required_without buyer, proforma_id)
+        expected_gross_total:
+          type: [string, 'null']
+          description: |
+            Opcionális: a hívó által várt bruttó végösszeg (legfeljebb 2 tizedes).
+            Eltérésnél 422 (`code: expected-total-mismatch`), a piszkozat nem jön
+            létre, a válasz `computed` mezője a szerver számolta
+            `net_total/vat_total/gross_total/payable_total/rounding_difference`.
+            Kerekítési szabály: HUF-on a tételösszeg egész forint, készpénznél a
+            fizetendő 5 Ft-ra kerekül (MNB-séma); a szerver számol, a kliens alkalmazkodik.
+            Csak saját tételsoros létrehozásnál fut: a proforma_id és az
+            advance_invoice_ids ágon, valamint idempotens ismétlésnél (azonos
+            external_reference) nem ellenőriz — ott a válasz összegét a kliens vesse össze.
+        proforma_id:
+          type: [integer, 'null']
+          description: Kiegyenlített díjbekérő azonosítója (végszámla-készítéshez)
+        settles_proforma_id:
+          type: [integer, 'null']
+          description: Kifizetett díjbekérő, amelynek kiegyenlítése a saját tételsoros számlára átvezetődik (csak finalize=true; proforma_id, advance_invoice_ids és paid_on_issue mellett nem adható meg; vevő/pénznem-eltérésnél 409 proforma-pairing-invalid, a számla nem áll ki)
+        advance_invoice_ids:
+          type: [array, 'null']
+          minItems: 1
+          maxItems: 10
+          items: { type: integer }
+          description: |
+            A beszámítandó előlegszámlák azonosítói. Az ügyleti tételek az
+            előlegek mögötti díjbekérők unióját viszik (díjbekérőnként
+            egyszer), a levonó sorok előlegenként keletkeznek — teljes
+            fedezetnél a fizetendő ÁFA-kulcsonként is nulla. A `proforma_id`-vel
+            EGYÜTT nem adható meg (422). Idegen/nem létező azonosító → 404,
+            részleges találatnál is.
+        buyer:
+          type: [object, 'null']
+          description: Inline vevő (a partner_id alternatívája)
+          required: [type, name, address]
+          properties:
+            type:
+              type: string
+              enum: [company, private_person, foreign]
+              description: >
+                A `foreign` DEPRECATED — cégként (COMPANY) tárolódik, a
+                külföldiséget az address.country_code hordozza.
+                private_person-nál a tax_number-t a szerver null-ozza.
+            name: { type: string, maxLength: 255 }
+            tax_number:
+              type: [string, 'null']
+              description: |
+                A vevő SAJÁT adószáma, 8-1-2 formátum, áfakód (9. jegy) 1, 2,
+                3 vagy 4; NAV-ellenőrzött. Céges vevőnél a
+                `group_member_tax_number`-rel EGYÜTT alkot "legalább az
+                egyik" feltételt — ha egyik sem érkezik, a válasz 422
+                (`buyer.tax_number`).
+                A formátum mellett az ELLENŐRZŐSZÁM (CDV) is vizsgálva van: a
+                törzsszám 8. jegyének egyeznie kell az első 7 jegyből (9,7,3,1,9,7,3
+                súlyokkal) képzett értékkel. Formailag helyes, de hibás
+                ellenőrzőszámú adószám 422-t ad `buyer.tax_number` mezőnévvel.
+                A felületi partner-út ugyanezt az ellenőrzést futtatja — az API
+                nem lehet lazább.
+                **Csoportazonosító a tax_number-ben NEM hiba**: az 5-ös
+                áfakódú számot a szerver a `buyer.group_member_tax_number`
+                mezőbe teszi át, és a partnertörzsre is oda kerül.
+            group_member_tax_number:
+              type: [string, 'null']
+              example: 12345683-5-06
+              description: |
+                A vevő csoportos adóalanyiságának **CSOPORTAZONOSÍTÓ SZÁMA**
+                (8-1-2, áfakód kötelezően 5) — a csoport mint adóalany száma,
+                nem a tag saját adószáma. Céges vevőnél a `tax_number`
+                alternatívája: a csoportazonosító önmagában is teljes
+                vevőadat (Áfa tv. 169. § d) dc)). A NAV-adatszolgáltatásban a
+                `groupMemberTaxNumber` elemként jelenik meg.
+                Csak csoportazonosítót közlő vevőnél EZ a szám a
+                NAV-ellenőrzés alanya (queryTaxpayer a csoport törzsszámára):
+                nem létező csoportazonosító `422`
+                (`buyer.group_member_tax_number`, `invalid-tax-number`).
+                A partner-dedup ilyenkor a név + irányítószám + település
+                egyezésre esik vissza (a csoportszám önmagában nem azonosít
+                egy adóalanyt).
+            email:
+              type: [string, 'null']
+              format: email
+              description: |
+                A domainnek (a @ utáni rész) léteznie kell és levelet kell fogadnia
+                (MX, ennek hiányában A/AAAA rekord); elgépelt domainre `422`.
+            eu_tax_number:
+              type: [string, 'null']
+              example: DE123456789
+              description: |
+                EU-tagállambeli (külföldi) céges vevő KÖZÖSSÉGI ADÓSZÁMA
+                (2026-10-02). Normalizálás: nagybetű, szóköz/kötőjel/pont
+                nélkül; a hiányzó országprefixet a `address.country_code`
+                pótolja (GR→EL); ezután `^[A-Z]{2}[0-9A-Z]{2,13}$`, különben
+                422. Nem HU országnál a magyar adószám-ellenőrzés nem fut, és
+                az azonosító nem kötelező (BC) — fordított adózáshoz
+                (`EUFAD37`) a hívó köteles bekérni. A `tax_number`-ben küldött
+                külföldi szám ide kerül, ha ez üres. NAV: `communityVatNumber`.
+            third_country_tax_id:
+              type: [string, 'null']
+              maxLength: 50
+              example: 12-3456789
+              description: |
+                Harmadik országbeli (nem EU) céges vevő helyi adóazonosítója
+                (2026-10-02), opcionális. A `tax_number`-ben küldött nem EU-s
+                külföldi szám ide kerül, ha ez üres.
+            address:
+              allOf:
+                - $ref: '#/components/schemas/Address'
+              required: [postal_code, city]
+              description: |
+                Inline vevőnél a `postal_code` és a `city` KÖTELEZŐ. A mezők
+                jelentését és a NAV-megfeleltetést lásd az Address sémánál.
+        issue_date:
+          type: [string, 'null']
+          format: date
+          description: |
+            **Elhagyható — a kiállítás keltét a szerver adja.** A kelt mindig a
+            kiállítás (véglegesítés) napja (Áfa tv. 169. § a); a piszkozaton a
+            mai nap áll, a `finalize` a véglegesítés napjára bélyegzi (egy ma
+            létrehozott, holnap véglegesített piszkozat holnapi keltet kap).
+            Ha a hívó mégis küldi, KIZÁRÓLAG a mai nap fogadható el — más
+            érték `422` (`issue_date`, `issue_date_not_today`), nincs csendes
+            felülírás. Visszadátumozás az API-n sem lehetséges.
+        fulfillment_date: { type: string, format: date }
+        payment_due_date:
+          type: [string, 'null']
+          format: date
+          description: >
+            Üresen a partner default_payment_days értékéből számítódik.
+            A keltnél KORÁBBI dátum is megadható (az Áfa tv. 169. §-a a
+            fizetési határidőre nem ír elő szabályt), és a rendszer nem
+            igazítja el. Kivétel a készpénzes fizetési mód: ott a határidő a
+            kiállítás napja (ma).
+        payment_method:
+          type: [string, 'null']
+          enum: [TRANSFER, CARD, CASH, VOUCHER, OTHER, null]
+        currency:
+          type: string
+          minLength: 3
+          maxLength: 3
+          example: HUF
+        exchange_rate:
+          type: [string, 'null']
+          description: |
+            Kézi árfolyam devizás bizonylathoz (string). Üresen
+            véglegesítéskor a teljesítés-napi MNB árfolyam töltődik be.
+        language:
+          type: [string, 'null']
+          enum: [hu, hu-en, null]
+          description: |
+            Számlakép nyelvpár. Az `advance_invoice_ids` ágon (beszámításos
+            végszámla) is megadható: felülírja a legkorábbi előlegszámlától
+            örökölt értéket; elhagyva az előlegé marad. Ajánlott mindig az
+            ügyfél nyelvét küldeni.
+        notes: { type: [string, 'null'], maxLength: 5000 }
+        payment_notes:
+          type: [string, 'null']
+          maxLength: 2000
+          description: A számlakép „Fizetési adatok” blokkjában megjelenő szöveg
+        paid_on_issue:
+          type: boolean
+          default: false
+          description: |
+            „A számla fizetve” opció: FIZETVE-sáv a számlaképen a számla
+            nyelvén + véglegesítéskor automatikus kiegyenlítés (kelte a
+            kiállítás napja, módja a számla fizetési módja, forrás AUTO).
+            Díjbekérőre nem rögzít kiegyenlítést.
+        finalize:
+          type: boolean
+          default: false
+          description: true = azonnali véglegesítés (sorszám + NAV)
+        send_email:
+          type: boolean
+          default: false
+          description: |
+            TESZT üzemmódú bizonylatnál hatástalan (a válasz
+            `email_on_finalize: false`), mert a levél a partner valódi címére menne.
+            A küldési szándék a piszkozaton rögzül (`email_on_finalize`); a
+            levél a véglegesítés után megy ki a vevő címére a tárolt PDF-fel —
+            `finalize: false` mellett is megadható, a későbbi véglegesítés
+            (`POST /invoices/{id}/finalize`) küldi.
+        email_template_id:
+          type: [integer, 'null']
+          description: |
+            A `send_email` levelének sablonja a cég sablonjai közül; elhagyva
+            a rendszer típus és nyelv szerint választ. Idegen cég sablonja 422.
+        online_payment:
+          $ref: '#/components/schemas/OnlinePaymentInput'
+        lines:
+          type: array
+          minItems: 1
+          maxItems: 200
+          items: { $ref: '#/components/schemas/InvoiceLineInput' }
+
+    OnlinePaymentInput:
+      type: object
+      description: |
+        SimplePay fizetési link igénylése (MODUL-02). Csak finalize=true
+        mellett fogadható el; scope: payment_link:create. A válaszban a
+        bizonylat mellett payment_link objektum jön vissza
+        ({url, expires_at, rtp: sent|not_available, warnings[]}).
+        A linket a rendszer NEM küldi ki (nincs fizetési link a bizonylat-
+        e-mailben, nincs QR a számlaképen, nincs automatikus emlékeztető) —
+        az url eljuttatása a vevőhöz a hívó rendszer feladata.
+
+        FIGYELEM: az online fizetés OPCIONÁLIS, kikapcsolható szolgáltatás.
+        Kikapcsolt állapotban az enabled=true kérés 422-t ad
+        (online_payment.enabled kulcson), és a bizonylat SEM jön létre. Az
+        elérhetőséget a GET /ping válasz online_payment_available mezője adja.
+      properties:
+        enabled: { type: boolean, default: false }
+        allow_rtp:
+          type: boolean
+          default: true
+          description: Fizetési kérelem (RTP) — HUF + partner-számlaszám kell; hiánya nem hiba, warning megy
+        allow_card:
+          type: boolean
+          default: true
+          description: Bankkártya / qvik / Google Pay a SimplePay fizetőoldalán
+        allow_szep:
+          type: boolean
+          default: false
+          description: OTP SZÉP kártya — minden tételnek SZÉP-fizethetőnek kell lennie, különben 422
+        bank_account_number:
+          type: [string, 'null']
+          maxLength: 64
+          description: Partner-számlaszám (GIRO 16/24 vagy IBAN) — csak üres partner-törzsbe mentődik
+
+    InvoiceLineInput:
+      type: object
+      required: [quantity]
+      description: |
+        Vagy `product_id` (a hiányzó mezők a termékből töltődnek), vagy a
+        leíró mezők (description, unit, net_unit_price VAGY gross_unit_price,
+        vat_rate_code) megadása kötelező.
+      properties:
+        product_id: { type: [integer, 'null'] }
+        description: { type: [string, 'null'], maxLength: 500 }
+        quantity:
+          type: string
+          description: Decimális mennyiség stringként (pl. "2" vagy "1.5")
+        unit: { type: [string, 'null'], maxLength: 50 }
+        net_unit_price:
+          type: [string, 'null']
+          description: >-
+            Nettó egységár stringként (pl. "10000.00"). Nettó alapú sor: nettó =
+            mennyiség × nettó egységár, HUF-on egész forintra kerekítve (0.11.0); az
+            ÁFA is egész forint, ezért egy bruttóból visszaszámolt, filléres nettó
+            egységár (pl. 23598.43) nem adja vissza pontosan a bruttót — ilyenkor
+            gross_unit_price-t küldjön. Normál számlán, díjbekérőn, előleg- és végszámlán
+            nem lehet negatív (a véglegesítés 422 validation-failed) — kedvezmény egy soron,
+            kedvezményes áron. A gross_unit_price-szal együtt nem adható meg.
+        gross_unit_price:
+          type: [string, 'null']
+          description: >-
+            Bruttó egységár stringként (v1.6). Megadásával a sor BRUTTÓ alapú:
+            bruttó tételösszeg = mennyiség × bruttó egységár pontosan (kerek
+            végösszeg), a nettó/ÁFA visszaszámolva (nettó = bruttó / (1 + kulcs),
+            HUF-on egész forintra, devizán centre kerekítve; ÁFA = bruttó − nettó).
+            HUF-on a bruttó tételösszeg is egész forint — kerek bruttóhoz ez a
+            javasolt áralap (0.11.0). Nem lehet negatív normál számlán, díjbekérőn,
+            előleg- és végszámlán (a véglegesítés 422 validation-failed); negatív érték
+            csak sztornón, helyesbítőn és előleg-levonó soron van. Kedvezmény: egy sor,
+            quantity "1", gross_unit_price = a kedvezményes teljes bruttó, a kupon a
+            megnevezésben. A net_unit_price-szal
+            együtt 422 (`lines.N.gross_unit_price`).
+        vat_rate_code:
+          type: [string, 'null']
+          description: |
+            NAV ÁFA-kód. Százalékos: 27, 18, 5, 0. Mentességi/hatályon kívüli:
+            AAM (alanyi adómentes), TAM (tárgyi adómentes), FAD (belföldi fordított
+            adózás), EUFAD37 (EU-s fordított adózás — SZOLGÁLTATÁS, Áfa tv. 37. §),
+            EUFADE (egyéb EU-s fordított), EUE (EU-s, nem fordított), KBAET (EU-s
+            adómentes TERMÉKértékesítés, 89. §), KBAUK (EU-s új közlekedési eszköz),
+            EAM (TERMÉKEXPORT harmadik országba, 98–109. §), HO (harmadik országban
+            teljesített ügylet — SZOLGÁLTATÁS), NAM (egyéb nemzetközi adómentes,
+            110–118. §), ATK (áfa tárgyi hatályán kívül — NEM export-kód!).
+            Választási szabály és példák: API-INTEGRACIOS-DOKUMENTACIO.md 7.1.
+          examples: ['27', 'AAM', 'EUFAD37', 'HO', 'EAM']
+        vat_rate_id: { type: [integer, 'null'] }
+        is_intermediated_service:
+          type: boolean
+          description: |
+            Közvetített szolgáltatás (Számv. tv. 3. § (4) 1.). Elhagyva a
+            hivatkozott termék jelöléséből öröklődik; explicit false
+            felülírja az öröklést. A NAV XML-be soronként bekerül
+            (intermediatedService), a számlaképen soronkénti felirat.
+      # A válasz-oldali összegmezők (net_amount, vat_amount, gross_amount) a
+      # kérésben elküldve figyelmen kívül maradnak (nem hibáznak) — a tétel
+      # összegeit mindig a számlázó számolja.
+      # TILTOTT sor-mezők (422): advance_indicator, advance_source_invoice_id —
+      # az előleg-jelölést a szerver adja. Előlegszámla: POST /advance-invoices
+      # (díjbekérő nélkül) vagy POST /proformas/{id}/advance-invoice (5.13/5.14).
+
+    AdvanceInvoiceInput:
+      type: object
+      required: [fulfillment_date, lines]
+      description: |
+        Közvetlen (díjbekérő nélküli) előlegszámla payloadja — a
+        `POST /advance-invoices` kérése. Az `InvoiceInput` mezőkészletét
+        követi (vevő: `partner_id` VAGY inline `buyer`, az alak azonos), DE a
+        `lines` és a `fulfillment_date` KÖTELEZŐ, és TILTOTT (422):
+        `paid_on_issue`, `online_payment`, `proforma_id`,
+        `advance_invoice_ids`. Készpénz (`CASH`) az API-n tiltott (422).
+      properties:
+        external_reference:
+          type: string
+          maxLength: 100
+          description: |
+            Idempotencia-kulcs az `advance` névtérben — közös a
+            `POST /proformas/{id}/advance-invoice` úttal.
+          example: 'SZALLAS-ADV-12345'
+        partner_id:
+          type: [integer, 'null']
+          description: A token cégének aktív partnere (required_without buyer)
+        buyer:
+          type: [object, 'null']
+          description: Inline vevő — alakja az `InvoiceInput.buyer` mezővel azonos
+        issue_date:
+          type: [string, 'null']
+          format: date
+          description: |
+            Elhagyható — a kiállítás keltét a szerver bélyegzi a véglegesítés
+            napjára; a mai naptól eltérő érték `422` (lásd `InvoiceInput`).
+        fulfillment_date:
+          type: string
+          format: date
+          description: |
+            Az előleg TÉNYLEGES beérkezésének napja (Áfa tv. 59. § — az
+            előlegnél a pénz átvétele a teljesítés). KÖTELEZŐ.
+          example: '2026-08-30'
+        payment_due_date: { type: [string, 'null'], format: date }
+        payment_method:
+          type: [string, 'null']
+          enum: [TRANSFER, CARD, VOUCHER, OTHER, null]
+          description: Készpénz (CASH) az API-n tiltott (422)
+        currency: { type: string, minLength: 3, maxLength: 3, example: HUF }
+        exchange_rate:
+          type: [string, 'null']
+          description: Kézi árfolyam devizás bizonylathoz (string)
+        language:
+          type: [string, 'null']
+          enum: [hu, hu-en, null]
+        notes: { type: [string, 'null'], maxLength: 5000 }
+        payment_notes: { type: [string, 'null'], maxLength: 2000 }
+        finalize:
+          type: boolean
+          default: false
+          description: Véglegesítés (sorszám + NAV-adatszolgáltatás indul)
+        send_email:
+          type: boolean
+          default: false
+          description: "Csak `finalize: true` mellett értelmes"
+        mark_paid:
+          type: boolean
+          description: |
+            Kiegyenlítettre jelölés a kiállítással egy menetben (csak
+            `finalize: true` mellett, `payment_method`-dal). Ettől lesz
+            kitöltve a `paid_at`, amit a NAV `advancePaymentDate` elsődleges
+            forrásként használ. Bekapcsolt fizetés-eseménysorú egyéni
+            vállalkozó és adószámos magánszemély cégnél nem kérhető (`422`,
+            `errors.mark_paid`, 0.30.0).
+        lines:
+          type: array
+          minItems: 1
+          maxItems: 200
+          items: { $ref: '#/components/schemas/InvoiceLineInput' }
+          description: |
+            KÖTELEZŐ. Minden sor előleg-tételként jön létre. Ajánlott
+            elnevezés: a sor a SZOLGÁLTATÁST nevezze meg (pl.
+            "Szállásdíj — foglalás 12345"), ne az "előleg" szót — a
+            bizonylattípus úgyis jelöli, és a végszámla ügyleti tételei
+            az előlegről másolódnak.
+
+    Invoice:
+      type: object
+      properties:
+        id: { type: integer }
+        invoice_number:
+          type: [string, 'null']
+          description: Piszkozatnál null; véglegesítéskor kiosztott sorszám (teszt bizonylatnál TESZT- előtaggal)
+        type: { $ref: '#/components/schemas/InvoiceType' }
+        nav_environment:
+          type: [string, 'null']
+          enum: [test, production, null]
+          description: >
+            Üzemmód: `test` (NAV TESZT környezet) vagy `production` (NAV ÉLES).
+            TESZT API-kulccsal (lásd Authentication) létrehozott bizonylat MINDIG
+            `test`, éles cégen is; TESZT kulcs éles (`production`) bizonylatot
+            SOHA nem hoz létre és nem is kérdezhet le (a másik környezet bizonylata
+            a kulcsnak „nem létezik" → 404). A lista és a lekérés a kulcs effektív
+            környezete szerint szűr (kritikus invariáns #8).
+        mode:
+          type: [string, 'null']
+          enum: [test, live, null]
+          description: A nav_environment nyilvános szótárral (test | live) — az X-Mtx-Mode fejléccel konzisztens
+        external_reference:
+          type: [string, 'null']
+          description: A létrehozáskor megadott idempotencia-kulcs, ha volt
+        is_finalized: { type: boolean }
+        preview_hash:
+          type: string
+          description: >-
+            Csak piszkozaton, a részletes válaszokban (a listában nem): a tárolt
+            adatállapot lenyomata (ÁSZF 6/A.3) — a `POST /invoices/{id}/finalize`
+            `preview_hash` mezője ehhez köti a kiállítást.
+        is_stornoed: { type: boolean }
+        related_invoice_id: { type: [integer, 'null'] }
+        advance_invoice_ids:
+          type: array
+          items: { type: integer }
+          description: |
+            Az e végszámlába BESZÁMÍTOTT előlegszámlák. A `related_invoice_id`
+            csak az elsőre mutat; több előleg esetén a teljes lista itt van.
+            Üres tömb, ha a bizonylat nem előleg-beszámításos.
+        issue_date: { type: [string, 'null'], format: date }
+        fulfillment_date: { type: [string, 'null'], format: date }
+        payment_due_date: { type: [string, 'null'], format: date }
+        payment_method: { type: [string, 'null'] }
+        currency: { type: string }
+        exchange_rate: { type: [string, 'null'] }
+        exchange_rate_date: { type: [string, 'null'], format: date }
+        language: { type: [string, 'null'] }
+        net_total: { type: string }
+        vat_total: { type: string }
+        gross_total: { type: string }
+        payable_total:
+          type: string
+          description: |
+            Fizetendő. Készpénzes HUF-számlán a bruttó 5 Ft-ra kerekítve (MNB-séma),
+            sztornón a láncból örökölt, negált különbözettel; minden más esetben = gross_total.
+            A NAV-adatszolgáltatásban a bruttó szerepel, a fizetendő nem.
+        rounding_difference:
+          type: string
+          description: Kerekítési különbözet (payable_total − gross_total), jellemzően −2…+2 Ft vagy 0.
+        net_total_huf: { type: [string, 'null'] }
+        vat_total_huf: { type: [string, 'null'] }
+        gross_total_huf:
+          type: [string, 'null']
+          description: Áfa tv. 172. § — devizás számlán a HUF értékek befagyasztva
+        payment_status: { $ref: '#/components/schemas/PaymentStatus' }
+        paid_amount: { type: string }
+        paid_at: { type: [string, 'null'], format: date-time }
+        email_on_finalize:
+          type: boolean
+          description: A bizonylaton rögzített e-mail-küldési szándék
+        customer_emailed_at:
+          type: [string, 'null']
+          format: date-time
+          description: Az utolsó SIKERES vevői levél időbélyege (aszinkron — közvetlenül a válasz után még null lehet)
+        accountant_emailed_at:
+          type: [string, 'null']
+          format: date-time
+          description: Az utolsó sikeres könyvelői levél időbélyege
+        seal_status:
+          type: string
+          enum: [none, pending, sealed, failed, released_unsealed]
+          description: Az elektronikus bélyegző állapota (0.23.0, additív) — `sealed` esetén a pdf_url a bélyegzett példányt adja
+        sealed_at:
+          type: [string, 'null']
+          format: date-time
+          description: A bélyegzés ideje; null, amíg nincs bélyegző
+        email_delivery:
+          type: [object, 'null']
+          description: A legutóbbi elküldött vevői levél kézbesítése; null, ha nincs követési adat
+          required: [status, delivered_at, opened_at, acknowledged_at]
+          properties:
+            status:
+              type: string
+              enum: [submitted, untracked, deferred, delivered, bounced, stale]
+              description: untracked = a cég saját SMTP-jén ment ki, a kézbesítés nem követhető
+            delivered_at: { type: [string, 'null'], format: date-time }
+            opened_at:
+              type: [string, 'null']
+              format: date-time
+              description: A megtekintő link első megnyitása
+            acknowledged_at:
+              type: [string, 'null']
+              format: date-time
+              description: A vevő letöltötte a PDF-et, vagy gombbal visszaigazolta az átvételt
+        partner:
+          type: object
+          description: Véglegesítés után a snapshot (nem a törzs) adatai
+          properties:
+            id: { type: [integer, 'null'] }
+            name: { type: [string, 'null'] }
+            tax_number: { type: [string, 'null'] }
+            address:
+              allOf:
+                - $ref: '#/components/schemas/Address'
+              description: |
+                A véglegesítéskor befagyasztott cím-snapshot (nem a partnertörzs
+                aktuális címe) — a partner utólagos módosítása ezt nem írja át.
+            email: { type: [string, 'null'] }
+        notes: { type: [string, 'null'] }
+        payment_notes: { type: [string, 'null'] }
+        paid_on_issue: { type: boolean }
+        nav:
+          type: [object, 'null']
+          description: A legutolsó NAV adatszolgáltatás állapota
+          properties:
+            status:
+              type: string
+              enum: [PENDING, PROCESSING, DONE, ABORTED, ERROR]
+            operation: { type: [string, 'null'] }
+            transaction_id: { type: [string, 'null'] }
+            submitted_at: { type: [string, 'null'], format: date-time }
+            resolved_at: { type: [string, 'null'], format: date-time }
+        pdf_url:
+          type: [string, 'null']
+          description: Csak véglegesített bizonylatnál
+        lines:
+          type: array
+          items: { $ref: '#/components/schemas/InvoiceLine' }
+        finalized_at: { type: [string, 'null'], format: date-time }
+        stornoed_at: { type: [string, 'null'], format: date-time }
+        created_at: { type: [string, 'null'], format: date-time }
+
+    InvoiceCreateResponse:
+      type: object
+      description: |
+        A bizonylat-létrehozó (és díjbekérő-létrehozó) végpontok válasza.
+        A legfelső szintű `duplicate` mező jelzi az idempotens visszajátszást
+        (`true` → 200, meglévő bizonylat; `false` → 201, új bizonylat).
+        Effektív kliens-tesztmódban a számlaválasz — a duplicate-visszajátszást
+        is beleértve — legfelső szintű `draft_only: true` mezőt hordoz.
+        Díjbekérőnél draft_only=false; véglegesítését az is_finalized jelzi.
+      properties:
+        data: { $ref: '#/components/schemas/Invoice' }
+        duplicate: { type: boolean }
+        payment_link:
+          type: [object, 'null']
+          description: |
+            Az `online_payment.enabled: true` kéréssel létrehozott fizetési
+            link adatai (a kézikönyv 5.12); online fizetés nélkül null.
+        draft_only:
+          type: boolean
+          description: >-
+            True, ha a kliens-tesztmód a számlát piszkozatban tartja.
+            Díjbekérőnél false, akkor is, ha a kulcs kliens-tesztmódú.
+
+    InvoiceLine:
+      type: object
+      properties:
+        line_number: { type: integer }
+        product_id: { type: [integer, 'null'] }
+        description: { type: string }
+        description_en: { type: [string, 'null'] }
+        quantity: { type: string }
+        unit: { type: [string, 'null'] }
+        unit_en: { type: [string, 'null'] }
+        net_unit_price: { type: string }
+        price_basis:
+          type: string
+          enum: [NET, GROSS]
+          description: Melyik egységár vezeti a sort (v1.6) — GROSS-nál a bruttó = menny. × bruttó egységár pontosan
+        gross_unit_price: { type: [string, 'null'], description: A vezető bruttó egységár (csak GROSS alapú soron) }
+        net_amount: { type: string }
+        vat_rate: { type: [string, 'null'], description: NAV ÁFA-kód }
+        vat_amount: { type: string }
+        gross_amount: { type: string }
+        advance_indicator:
+          type: boolean
+          readOnly: true
+          description: |
+            CSAK VÁLASZ mező. Kérésben (InvoiceLineInput) TILTOTT: a
+            `POST /invoices` a `lines.*.advance_indicator` mezőt `422`-vel
+            utasítja el. Előlegszámlát a `POST /advance-invoices` (díjbekérő
+            nélkül) vagy a `POST /proformas/{id}/advance-invoice` (díjbekérőből)
+            végponton lehet kiállítani — lásd 5.13/5.14.
+        advance_source_invoice_id:
+          type: [integer, 'null']
+          description: |
+            Melyik előlegszámla levonása ez a sor (több előleg beszámításánál
+            soronként eltérő). Ebből épül a NAV `advancePaymentData` blokk.
+        is_intermediated_service: { type: boolean, description: Közvetített szolgáltatás jelölés }
+
+    Address:
+      type: object
+      description: |
+        Kanonikus címstruktúra — AZONOS a számla inline vevőjén
+        (`buyer.address`) és a partnertörzsön (`address`). A mezőnevek és a
+        hosszkorlátok a NAV Online Számla XSD (invoiceBase.xsd)
+        DetailedAddressType / SimpleAddressType típusait követik.
+
+        A NAV felé a számlázó automatikusan választ:
+        - `country_code = HU` ÉS `street_name` ÉS `public_place_category`
+          kitöltött → `detailedAddress` (bontott),
+        - minden más esetben (külföld vagy nem bontott közterület) →
+          `simpleAddress` + `additionalAddressDetail`.
+
+        FONTOS: a közterület jellege ("utca", "út", "tér") NEM a street_name
+        része — külön mezőbe (`public_place_category`) való, különben a NAV
+        felé a szegényebb simpleAddress megy ki.
+      properties:
+        country_code:
+          type: [string, 'null']
+          minLength: 2
+          maxLength: 2
+          default: HU
+          description: |
+            ISO 3166-1 alpha-2, nagybetűs (kisbetűs érték normalizálódik).
+            Ismeretlen országkódra 422 — így a hiba nem a NAV-beküldéskor,
+            aszinkron derül ki.
+          example: HU
+        postal_code:
+          type: [string, 'null']
+          maxLength: 10
+          description: |
+            NAV PostalCodeType (3-10 karakter). Ha az érték a NAV mintájának nem
+            felel meg, az adatszolgáltatásban `0000` megy ki.
+          example: '1132'
+        city: { type: [string, 'null'], maxLength: 255, example: Budapest }
+        street_name:
+          type: [string, 'null']
+          maxLength: 255
+          description: Közterület NEVE, jelleg nélkül
+          example: Váci
+        public_place_category:
+          type: [string, 'null']
+          maxLength: 50
+          description: Közterület JELLEGE (utca, út, tér, körút…)
+          example: út
+        number: { type: [string, 'null'], maxLength: 50, example: '20' }
+        building: { type: [string, 'null'], maxLength: 50, description: Épület }
+        staircase: { type: [string, 'null'], maxLength: 50, description: Lépcsőház }
+        floor: { type: [string, 'null'], maxLength: 50, description: Emelet }
+        door: { type: [string, 'null'], maxLength: 50, description: Ajtó }
+        address_line1:
+          type: [string, 'null']
+          maxLength: 255
+          description: Külföldi cím 1. sora (utca + házszám egyben) → additionalAddressDetail
+          example: Invalidenstraße 43
+        address_line2:
+          type: [string, 'null']
+          maxLength: 255
+          description: Külföldi cím 2. sora → additionalAddressDetail (összefűzve, 255-re vágva)
+
+    PartnerInput:
+      type: object
+      required: [type, name]
+      description: |
+        A `required` lista (`type`, `name`) a LÉTREHOZÁSRA vonatkozik; a
+        `PATCH /partners/{id}` részleges módosításnál egyetlen mező sem
+        kötelező — csak a küldött mezők változnak. A `contact_name`
+        (kapcsolattartó neve, max 150) mindkét úton megadható.
+        A cím megadható a kanonikus `address` objektumban (AJÁNLOTT — ez egyezik
+        a számla `buyer.address` alakjával), vagy a régi, lapos, legfelső szintű
+        mezőkben (visszafelé kompatibilis). Ha mindkettő jön, a lapos mező nyer.
+        A lapos alakkal az épület/lépcsőház/emelet/ajtó és a külföldi címsorok
+        NEM adhatók meg — új integráció az `address` objektumot használja.
+      properties:
+        contact_name: { type: [string, 'null'], maxLength: 150, description: Kapcsolattartó neve }
+        type:
+          type: string
+          enum: [COMPANY, PRIVATE_PERSON, FOREIGN]
+          description: >
+            A számla buyer.type kisbetűs írásmódját is elfogadja. A FOREIGN
+            DEPRECATED — a szerver COMPANY-ként tárolja (a külföldiséget az
+            ország-kód dönti el). PRIVATE_PERSON-nál a beküldött
+            adószám-mezőket a szerver csendben null-ozza (nem 422).
+        name: { type: string, maxLength: 255 }
+        short_name:
+          type: [string, 'null']
+          maxLength: 255
+          description: |
+            Bejegyzett rövidített név — ha kitöltött, EZ jelenik meg a számlán,
+            a PDF-en és a NAV-adatszolgáltatásban.
+        tax_number:
+          type: [string, 'null']
+          description: |
+            A partner SAJÁT adószáma (8-1-2, kötőjel opcionális), áfakódja
+            (9. jegy) **1, 2, 3 vagy 4** (a 3-as a megszűnt eva, régi
+            számokon előfordul; az 5-ös a csoportazonosítóé). BELFÖLDI (country_code=HU vagy
+            hiányzik) COMPANY-nál a `group_member_tax_number`-rel EGYÜTT
+            alkot "legalább az egyik" feltételt: ha egyik sem érkezik, a
+            válasz 422 (`tax_number`). Külföldi cégnél egyik sem kötelező
+            (ott az eu_tax_number / third_country_tax_id a helye), és a
+            magyar adószám-ellenőrzés sem fut.
+            Belföldinél a formátum mellett az ELLENŐRZŐSZÁM (CDV) és a
+            megyekód (02–44) is vizsgálva van.
+            **Csoportazonosító a tax_number-ben NEM hiba**: az 5-ös áfakódú
+            számot a szerver automatikusan a `group_member_tax_number`
+            mezőbe teszi, a `tax_number`-t pedig `null`-ra állítja (a
+            válaszban már a végleges elhelyezés látszik).
+        group_member_tax_number:
+          type: [string, 'null']
+          example: 12345683-5-06
+          description: |
+            A csoportos adóalany **CSOPORTAZONOSÍTÓ SZÁMA** — 8-1-2 alak,
+            áfakód (9. jegy) kötelezően **5**, pl. `12345683-5-06`. Ez a
+            csoport mint adóalany száma, NEM a tag saját adószáma (a tag
+            saját, 4-es áfakódú száma a `tax_number`-be kerül); a mezőt a NAV
+            queryTaxpayer `vatGroupMembership` válaszmezője is ezzel tölti.
+            SZÁNDÉKOSAN nem egyedi: egy csoport több tagja és több, csak
+            csoportazonosítót közlő partner is ugyanezt a számot viseli.
+        eu_tax_number:
+          type: [string, 'null']
+          example: DE123456789
+          description: |
+            Közösségi adószám. Normalizálva tárolódik (nagybetű, szóköz/kötőjel/pont
+            nélkül). Létező EU-tagállami előtag kell, `HU`-nál pontosan 8 számjegy
+            követi, belföldi cégnél az utolsó 8 karakter = az adószám törzsszáma —
+            különben `422`. Magánszemélynél a szerver null-ozza.
+        third_country_tax_id: { type: [string, 'null'] }
+        address: { $ref: '#/components/schemas/Address' }
+        country_code: { type: [string, 'null'], minLength: 2, maxLength: 2, deprecated: true }
+        postal_code: { type: [string, 'null'], deprecated: true }
+        city: { type: [string, 'null'], deprecated: true }
+        street_name: { type: [string, 'null'], deprecated: true }
+        public_place_category: { type: [string, 'null'], example: utca, deprecated: true }
+        number: { type: [string, 'null'], deprecated: true }
+        email:
+          type: [string, 'null']
+          format: email
+          description: |
+            A domainnek (a @ utáni rész) léteznie kell és levelet kell fogadnia
+            (MX, ennek hiányában A/AAAA rekord); elgépelt domainre `422`.
+        phone: { type: [string, 'null'] }
+        default_payment_method:
+          type: [string, 'null']
+          enum: [TRANSFER, CARD, CASH, VOUCHER, OTHER, null]
+        default_payment_days: { type: [integer, 'null'], minimum: 0, maximum: 365 }
+        default_language: { type: [string, 'null'], enum: [hu, hu-en, null] }
+        default_currency: { type: [string, 'null'], minLength: 3, maxLength: 3 }
+        bank_account: { type: [string, 'null'], maxLength: 34 }
+        notes: { type: [string, 'null'], maxLength: 5000, description: Belső megjegyzés }
+        is_active: { type: boolean, default: true }
+
+    Partner:
+      type: object
+      description: |
+        A cím KÉT alakban is szerepel: a kanonikus `address` objektumban és a
+        régi, lapos mezőkben (deprecated alias). Új integráció az `address`
+        objektumot olvassa — csak abban van meg a teljes, NAV-kompatibilis cím.
+      properties:
+        id: { type: integer }
+        contact_name: { type: [string, 'null'], description: Kapcsolattartó neve }
+        # FOREIGN már csak örökölt adatban fordulhat elő (új mentés COMPANY-ként tárolja)
+        type: { type: string, enum: [COMPANY, PRIVATE_PERSON, FOREIGN] }
+        name: { type: string }
+        short_name: { type: [string, 'null'] }
+        # A partner saját adószáma (áfakód 1/2/4) — csak csoportazonosítót
+        # közlő partnernél null
+        tax_number: { type: [string, 'null'] }
+        # A CSOPORTAZONOSÍTÓ szám (áfakód 5), nem a tag adószáma
+        group_member_tax_number: { type: [string, 'null'], example: 12345683-5-06 }
+        eu_tax_number: { type: [string, 'null'] }
+        third_country_tax_id: { type: [string, 'null'] }
+        address: { $ref: '#/components/schemas/Address' }
+        country_code: { type: [string, 'null'], deprecated: true }
+        postal_code: { type: [string, 'null'], deprecated: true }
+        city: { type: [string, 'null'], deprecated: true }
+        street_name: { type: [string, 'null'], deprecated: true }
+        public_place_category: { type: [string, 'null'], deprecated: true }
+        number: { type: [string, 'null'], deprecated: true }
+        email: { type: [string, 'null'] }
+        phone: { type: [string, 'null'] }
+        default_payment_method: { type: [string, 'null'] }
+        default_payment_days: { type: [integer, 'null'] }
+        default_language: { type: [string, 'null'] }
+        default_currency: { type: [string, 'null'] }
+        bank_account: { type: [string, 'null'] }
+        notes: { type: [string, 'null'] }
+        is_active: { type: boolean }
+        nav_verified_at: { type: [string, 'null'], format: date-time }
+        created_at: { type: [string, 'null'], format: date-time }
+        updated_at: { type: [string, 'null'], format: date-time }
+
+    Product:
+      type: object
+      properties:
+        id: { type: integer }
+        sku: { type: [string, 'null'] }
+        name: { type: string }
+        name_en: { type: [string, 'null'] }
+        unit: { type: [string, 'null'] }
+        unit_en: { type: [string, 'null'] }
+        vtsz_teszor_code: { type: [string, 'null'] }
+        product_code_category: { type: [string, 'null'] }
+        net_unit_price: { type: string }
+        currency: { type: [string, 'null'] }
+        vat_rate: { type: [string, 'null'], description: NAV ÁFA-kód }
+        is_active: { type: boolean }
+
+    Payment:
+      type: object
+      properties:
+        id: { type: integer }
+        invoice_id: { type: integer }
+        paid_at: { type: string, format: date }
+        amount: { type: string }
+        currency: { type: string }
+        method: { type: string }
+        external_reference: { type: [string, 'null'] }
+        source: { type: string, enum: [UI, API] }
+        created_at: { type: [string, 'null'], format: date-time }
+
+    PaymentResponse:
+      type: object
+      properties:
+        data: { $ref: '#/components/schemas/Payment' }
+        meta:
+          type: object
+          properties:
+            duplicate:
+              type: boolean
+              description: true = idempotens visszajátszás, nem jött létre új rekord
+            overpaid: { type: boolean }
+            warning: { type: [string, 'null'] }
+            invoice_payment_status: { $ref: '#/components/schemas/PaymentStatus' }
+            invoice_paid_amount: { type: string }
+
+    ExchangeRate:
+      type: object
+      properties:
+        currency: { type: string, example: EUR }
+        rate_date:
+          type: string
+          format: date
+          description: A tényleges publikálási nap (hétvége-szabály)
+        rate: { type: string, example: '395.500000' }
+        unit: { type: integer, example: 1 }
+        source: { type: [string, 'null'], example: MNB }
+
+    Taxpayer:
+      type: object
+      description: NAV queryTaxpayer publikus cégadatai (érvényes adószám esetén)
+      properties:
+        valid: { type: boolean, enum: [true] }
+        tax_number: { type: string, description: A lekérdezett 8-jegyű törzsszám }
+        full_tax_number: { type: [string, 'null'], description: Rekonstruált 11-jegyű alak }
+        name: { type: [string, 'null'] }
+        short_name: { type: [string, 'null'] }
+        vat_code: { type: [string, 'null'], description: Az adószám 9. jegye (ÁFA-kód) }
+        county_code: { type: [string, 'null'] }
+        vat_group_membership: { type: [string, 'null'] }
+        info_date: { type: [string, 'null'], format: date-time }
+        address:
+          $ref: '#/components/schemas/TaxpayerAddress'
+        addresses:
+          type: array
+          items: { $ref: '#/components/schemas/TaxpayerAddress' }
+
+    TaxpayerAddress:
+      type: [object, 'null']
+      properties:
+        type: { type: [string, 'null'] }
+        country_code: { type: [string, 'null'] }
+        postal_code: { type: [string, 'null'] }
+        city: { type: [string, 'null'] }
+        street_name: { type: [string, 'null'] }
+        public_place_category: { type: [string, 'null'] }
+        number: { type: [string, 'null'] }
+        building: { type: [string, 'null'] }
+        staircase: { type: [string, 'null'] }
+        floor: { type: [string, 'null'] }
+        door: { type: [string, 'null'] }
+        formatted: { type: [string, 'null'] }
+
+    WebhookEnvelope:
+      type: object
+      description: |
+        Minden kimenő webhook közös borítéka. Kötelező fejlécek:
+        `X-Mtx-Signature` (HMAC-SHA256 a "<timestamp>.<body>" felett),
+        `X-Mtx-Timestamp` (unix), `X-Mtx-Event` (esemény neve),
+        `X-Mtx-Delivery` (kézbesítés UUID — retry-k közös azonosítója).
+      properties:
+        event:
+          type: string
+          enum: [invoice.finalized, invoice.paid, nav.error, payment_link.paid, invoice.email_bounced, invoice.email_opened, invoice.sealed]
+        occurred_at: { type: string, format: date-time }
+        data:
+          type: object
+          description: Esemény-specifikus adatok (lásd az egyes webhookoknál)

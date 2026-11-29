@@ -1,0 +1,92 @@
+<!-- Generált fájl — forrás: mtxszamla.hu 0.31.0. Ne szerkessze kézzel. -->
+
+---
+name: mtx-invoicing
+description: Issue, look up and email Hungarian NAV-reported invoices through the MTX Számla MCP server. Use when the user asks to create, finalize, list or send an invoice. Számla kiállítása, lekérdezése és küldése az MTX Számla MCP-szerverén.
+---
+
+# Invoicing with MTX Számla
+
+This skill describes how to work with the MTX Számla MCP server: issuing Hungarian
+invoices with automatic NAV (tax authority) data reporting, looking them up and
+emailing them. A Hungarian summary is at the end.
+
+## When to use
+
+- The user asks for an invoice: "issue an invoice…", "bill this…", "send the invoice…".
+- The user asks about an earlier invoice: its status, its PDF, or a list of invoices.
+
+## Ground rules (mandatory)
+
+1. **Always call `get_context` first.** It tells you the company, `test_mode`, the
+   allowed currencies, VAT rate codes, payment methods and the key's permissions.
+   Choose currency, VAT rate, payment method and invoice language only from these.
+2. **Always check the mode.** If `test_mode` is true, tell the user that a finalized
+   invoice goes to the NAV TEST system and that no email can be sent.
+3. **Issuing is irreversible**: the invoice gets its number and the NAV data report
+   starts. Call `finalize_invoice` with `confirm=false` first, show the preview, and
+   call it with `confirm=true` ONLY after the user's explicit approval, together
+   with the `preview_hash` of that preview.
+4. **Send email only when asked**, the same way: first `confirm=false` (show the
+   recipient and the subject), then `confirm=true` after a separate approval.
+5. Never print the API key in a message or a log.
+
+## Procedure
+
+1. **Context:** `get_context`.
+2. **Partner:** `search_partners` by name or tax number. If there is no match and
+   the key has `partner:write`, call `create_partner` with the data the user gave.
+   If the match is uncertain, ask; do not pick one at random.
+3. **Draft:** `create_invoice_draft` with your own unique `external_reference`.
+   Repeating the call with the same value returns the existing document instead of
+   creating a new one — check its status in the result, it may already be
+   finalized. A new invoice always needs a new `external_reference`; the same value
+   with different content can return `idempotency-conflict` — then ask the user.
+   Give either a net or a gross unit price per line; the server computes the
+   totals. If the user states a round gross amount, use `gross_unit_price`; if they
+   expect an exact total, also pass it as `expected_gross_total` (on a mismatch the
+   server returns an error with the computed totals and creates no draft).
+4. **Read back:** show the user the computed totals (net, VAT, gross) and the lines.
+   On a HUF invoice line totals are whole forints; for cash payment in HUF the
+   amount payable (`totals.payable`) is rounded to 5 Ft — then show both the gross
+   total and the amount payable.
+5. **Preview and approval:** `finalize_invoice` with `confirm=false` → show the
+   preview → after an explicit "yes", `finalize_invoice` with `confirm=true` and the
+   preview's `preview_hash`. If the result is `preview-stale` (the draft changed in
+   the meantime), no invoice was issued: show the fresh preview from the error and
+   confirm only after a new "yes", with the new `preview_hash`.
+6. **Check:** `get_invoice` — invoice number and NAV status; the PDF is the resource
+   named in `pdf_resource_uri`.
+7. **Email (only on request):** `send_invoice_email` with `confirm=false` → show the
+   recipient and the subject → after a separate approval, `confirm=true`. In TEST
+   mode sending is not possible (`test-mode-email` error) — say so.
+
+## Errors
+
+- `validation-failed`: the result lists what to fix, field by field, in English and
+  Hungarian. Fix the data or ask the user.
+- `rate-limited`: wait for `retry_after_seconds`.
+- `issuance-limit-exceeded`: the connection's issuing limit is reached — do not
+  retry immediately; tell the user and try again at the earliest after
+  `retry_after_seconds`. The draft was kept.
+- `invoice-amount-out-of-range`: the amount is outside the configured range — agree
+  with the user; do not retry unchanged.
+- `emergency-brake` / `key-suspended`: the connection has stopped — do not retry; the
+  company administrator has to release it on the API connections page.
+- `mcp-disabled` or a permission error: the company administrator has to turn MCP on
+  (System → API connections, MCP tab), or the key lacks the permission.
+
+## Magyar összefoglaló
+
+- Mindig a `get_context` az első hívás; a pénznemet, az áfakulcsot és a fizetési
+  módot csak az itt kapott értékek közül válassza. Ha a `test_mode` igaz, jelezze,
+  hogy a számla a NAV TESZT rendszerébe megy, és e-mail nem küldhető.
+- A menet: partner (`search_partners`, szükség esetén `create_partner`) → piszkozat
+  (`create_invoice_draft`, egyedi `external_reference`-szel) → az összegek
+  visszaolvasása → `finalize_invoice` `confirm=false` (előnézet) → a felhasználó
+  kifejezett jóváhagyása után `confirm=true` az előnézet `preview_hash`-ével.
+- A kiállítás visszafordíthatatlan. E-mailt csak kérésre küldjön, külön
+  jóváhagyással; TESZT módban nem küldhető.
+- Hibánál a `retry_after_seconds` szerint várjon; leállított kapcsolatnál
+  (`emergency-brake`, `key-suspended`) ne próbálja újra — a cég adminisztrátora
+  oldja fel.

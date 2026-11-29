@@ -1,0 +1,17 @@
+Copyright (c) MATRIX CBS Kft.
+
+The documentation text in this repository (all files except api/openapi.yaml and
+the code samples inside the documents) is licensed under the Creative Commons
+Attribution 4.0 International License (CC BY 4.0).
+
+You are free to share and adapt the material for any purpose, even commercially,
+as long as you give appropriate credit ("MTX Számla — MATRIX CBS Kft."), provide a
+link to the license, and indicate if changes were made.
+
+Full legal code: https://creativecommons.org/licenses/by/4.0/legalcode
+
+The OpenAPI description (api/openapi.yaml) and the code samples are licensed under
+the MIT License, see LICENSE-CODE.
+
+"MTX Számla" and its logo and badge are trademarks of MATRIX CBS Kft. and are not
+covered by these licenses.
