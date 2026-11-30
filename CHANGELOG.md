@@ -1,4 +1,4 @@
-<!-- Generált fájl — forrás: mtxszamla.hu 0.32.0. Ne szerkessze kézzel. -->
+<!-- Generált fájl — forrás: mtxszamla.hu 0.32.1. Ne szerkessze kézzel. -->
 
 # Változásnapló / Changelog
 
@@ -11,6 +11,21 @@ The repository follows two independent versions: the **MCP tool schema**
 shipped each change is in brackets. The REST API major version is still `v1`.
 
 ## MCP tool-séma / MCP tool schema
+
+### 2.4.1 (0.32.1)
+
+- HU: a `create_correction_invoice_draft` (és helyesbítő piszkozaton az `update_invoice_draft`) sora
+  az alapszámla egy tételére hivatkozhat (`original_line_id`): az ÁFA-kulcs, az áralap és a
+  tétel-hivatkozás az eredetiből jön, mennyiség és ár nélkül a sor a tétel teljes ellentételezése.
+  A `get_invoice` sorai a `line_id`-t is hordozzák. Végszámla helyesbítésénél az előleg-levonás
+  sorait is így kell megadni; előleg-jelölés nem kerül rájuk. Új, nem kötelező mező; meglévő
+  mező nem változott.
+- EN: a line of `create_correction_invoice_draft` (and of `update_invoice_draft` on a correction
+  draft) can refer to a line of the original invoice (`original_line_id`): the VAT rate, price
+  basis and line reference come from the original; without quantity and price the line reverses
+  it in full. `get_invoice` lines also carry `line_id`. When correcting a final invoice, give its
+  advance deduction lines this way too; no advance flag is set on them. New optional field; no
+  existing field changed.
 
 ### 2.4.0 (0.32.0)
 

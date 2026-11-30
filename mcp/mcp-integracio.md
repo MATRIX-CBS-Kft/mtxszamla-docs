@@ -1,4 +1,4 @@
-<!-- Generált fájl — forrás: mtxszamla.hu 0.32.0. Ne szerkessze kézzel. -->
+<!-- Generált fájl — forrás: mtxszamla.hu 0.32.1. Ne szerkessze kézzel. -->
 
 # mtxszamla — MCP-integráció: számlázás AI-ügynökből
 
@@ -17,9 +17,16 @@
 > részeket írja le, a többire hivatkozik.
 >
 > **Két, egymástól független verzió:** az **MCP tool-séma verziója**
-> (`mcp_version`, jelenleg `2.4.0`) minden válaszban és az `X-Mtx-Mcp-Version`
-> fejlécben megjelenik; **ennek a dokumentumnak a kiadása** 2.5 (2026-11-29).
+> (`mcp_version`, jelenleg `2.4.1`) minden válaszban és az `X-Mtx-Mcp-Version`
+> fejlécben megjelenik; **ennek a dokumentumnak a kiadása** 2.6 (2026-11-30).
 > Tool-mező elvétele vagy új kötelező mező kizárólag új főverzióval történik.
+>
+> **2.4.1 (program: 0.32.1):** a helyesbítő sora az alapszámla egy tételére hivatkozhat
+> (`original_line_id`, 4.6/A): az ÁFA-kulcs, az áralap és a tétel-hivatkozás az eredetiből
+> jön, mennyiség és ár nélkül a sor a tétel teljes ellentételezése. A `get_invoice` (és minden
+> számla-kimenet) sorai a `line_id`-t is hordozzák (4.7). Végszámla helyesbítésénél az
+> előleg-levonás sorait is így kell megadni; előleg-jelölés nem kerül rájuk. Új, nem kötelező
+> mező; meglévő mező nem változott, a kliensnek nincs teendője (a tool-lista frissítése ajánlott).
 >
 > **2.4.0 (program: 0.32.0):** két új tool: `create_correction_invoice_draft` (4.6/A) —
 > helyesbítő számla piszkozata kiállított számlához, KÜLÖNBÖZET-sorokkal és fejléc-adatokkal;
@@ -419,6 +426,27 @@ teljes új tartalmat. Csökkentésnél a mennyiség negatív (`"-1"`), növelés
 **nulla mennyiség nem adható meg** (`validation-failed`). Az egységár pozitív marad;
 az előjel a mennyiségen van (kanonikus alak).
 
+**Hivatkozás az eredeti tételre (`original_line_id`, 0.32.1):** a különbözet-sor megadhatja
+az alapszámla egy tételének azonosítóját (a `get_invoice` sorainak `line_id`-je). Ez a
+számlaszerkesztő „tétel lehozása” funkciójával azonos:
+
+- az **ÁFA-kulcs**, az **áralap** (nettó vagy bruttó), a termék, a VTSZ és a tétel-megjegyzés
+  az eredeti tételből jön; `vat_rate_code` és `product_id` ilyenkor nem adható meg
+  (`validation-failed`);
+- a megnevezés, az egység, a mennyiség és az egységár elhagyható. **Mennyiség és ár nélkül**
+  a sor az eredeti tétel **teljes ellentételezése** (negált mennyiség, az eredeti tárolt
+  összegének pontos negáltja); megadott mennyiséggel vagy árral részleges különbözet;
+- nettó alapú tételre `gross_unit_price`, bruttó alapúra `net_unit_price` nem adható;
+- csak a helyesbített számla **saját** tétele hivatkozható; más számla (vagy nem létező)
+  tétele `validation-failed` a `lines.<n>.original_line_id` mezőn.
+
+**Előleg-jelölés:** a kliens nem adhatja meg (`advance_indicator`, `advance_source_invoice_id`:
+`validation-failed`). A szerkesztővel azonosan **csak előlegszámla helyesbítőjén** kerül a
+sorokra — ott minden sorra. **Végszámla helyesbítésénél** az előleg-levonás („Előleg-…”)
+sorait is `original_line_id`-vel adja meg, előbb a `get_invoice`-szal lekérve; a helyesbítőn
+ezek jelöletlen különbözet-sorok, és a NAV-adatszolgáltatásban sincs rajtuk előleg-adat
+(`advanceData`), ugyanúgy, mint a szerkesztőben készült végszámla-helyesbítőn.
+
 **Kapuk:** `invoice:create` scope; az alapszámla csak a kulcs cégén, üzemmódjában és
 — kapcsolat-kötött kulcsnál — a saját kapcsolatán belül látszik (egyébként
 `not-found`). Piszkozat, sztornó és díjbekérő nem helyesbíthető; a szabálykönyv
@@ -446,7 +474,9 @@ számlaszerkesztő mentésével azonos úton.
 **Bemenet:** `invoice_id` (kötelező); a fejléc-adatok közül bármelyik (lásd 4.6/A);
 `modification_reason` (csak helyesbítőn és sztornón hat); `lines` (nem kötelező — megadva a
 **teljes** tétellistát cseréli). Normál piszkozaton a mennyiség pozitív; helyesbítő
-piszkozaton előjeles különbözet, nulla nélkül. Csak a megadott mezők változnak.
+piszkozaton előjeles különbözet, nulla nélkül, és a sor hivatkozhat az eredeti tételre
+(`original_line_id`, mint a 4.6/A-ban); normál piszkozaton ez a mező `validation-failed`.
+Csak a megadott mezők változnak.
 
 **Nem módosítható:** kiállított számla (`conflict` — javítása helyesbítővel vagy sztornóval),
 a kelt, a pénznem és a vevő. Idegen cég, más üzemmód vagy más kapcsolat piszkozata
@@ -462,9 +492,12 @@ a kelt, a pénznem és a vevő. Idegen cég, más üzemmód vagy más kapcsolat 
 egyezés); mindkettő vagy egyik sem: `validation-failed`. **Kimenet:** `invoice`
 (a REST `GET /invoices/{id}` válaszával azonos mezőkészlet: fej, tételek,
 fizetettség, NAV-állapot) és `pdf_resource_uri` (piszkozatnál `null`). Az MCP-n
-az `invoice` egyetlen többlete az `approval` mező: a legutóbbi jóváhagyási kérés
+az `invoice` többlete az `approval` mező és a sorok `line_id`-je (lásd lent). Az `approval`: a legutóbbi jóváhagyási kérés
 (`id`, `status`: `pending` | `approved` | `rejected` | `expired`, `requested_at`,
-`expires_at`, `decided_at`, `poll_after_seconds`), kérés nélkül `null`.
+`expires_at`, `decided_at`, `poll_after_seconds`), kérés nélkül `null`. A tételsorok
+az MCP-n a `line_id`-t is hordozzák (0.32.1) — a helyesbítő `original_line_id`-je erre
+hivatkozik; a sor `advance_indicator` és `advance_source_invoice_id` mezője a végszámla
+előleg-levonás sorait jelöli.
 
 A `partner` blokk piszkozaton a partnertörzs aktuális, a kiállításkor várható adatait
 adja (a számlán megjelenő név, adóazonosító, cím, e-mail); a kiállított számlán a
@@ -555,7 +588,7 @@ végén azzal a kéréssel, hogy a modell a felhasználó nyelvén válaszoljon;
 | `issue_invoice` | `buyer` (kötelező), `items`, `payment_method` | a 9. fejezet munkamenete: `get_context` → vevő → piszkozat → előnézet (`confirm=false`) → kiállítás csak kifejezett jóváhagyás után |
 | `monthly_invoice_list` | `month` (`ÉÉÉÉ-HH`, alapból az aktuális hónap) | a hónap számlái lapozva, összesítve pénznemenként, NAV- és fizetési állapot szerint; csak olvas |
 | `resend_invoice` | `invoice_number` (kötelező) | `get_invoice` → `send_invoice_email` előnézet → küldés külön jóváhagyás után; TESZT módban nem küld |
-| `correct_invoice` | `invoice_number` (kötelező) | `get_invoice` → a különbözet egyeztetése → `create_correction_invoice_draft` → előnézet → kiállítás csak kifejezett jóváhagyás után; teljes visszavonásnál a sztornót javasolja |
+| `correct_invoice` | `invoice_number` (kötelező) | `get_invoice` → a különbözet egyeztetése → `create_correction_invoice_draft` (meglévő tételnél és végszámla előleg-levonás sorainál `original_line_id`-vel) → előnézet → kiállítás csak kifejezett jóváhagyás után; teljes visszavonásnál a sztornót javasolja |
 
 Az argumentum értéke idézett adatként, egy sorban, legfeljebb 500 karakterig
 kerül a szövegbe. Hiányzó kötelező vagy hibás alakú argumentumra a válasz

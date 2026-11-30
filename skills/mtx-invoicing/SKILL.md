@@ -1,4 +1,4 @@
-<!-- Generált fájl — forrás: mtxszamla.hu 0.32.0. Ne szerkessze kézzel. -->
+<!-- Generált fájl — forrás: mtxszamla.hu 0.32.1. Ne szerkessze kézzel. -->
 
 ---
 name: mtx-invoicing
@@ -68,7 +68,12 @@ An issued invoice can never be edited. Two documents exist for changes:
 - **Correction invoice** (`create_correction_invoice_draft`): when something on the invoice changes — a
   quantity, a price, a line added or removed. The lines are the **difference** only, not the full new
   content: a negative quantity decreases (e.g. one item fewer: quantity `-1` with the original unit
-  price), a positive quantity adds. Quantity is never zero.
+  price), a positive quantity adds. Quantity is never zero. A line that changes an existing line
+  refers to it with `original_line_id` (the `line_id` from `get_invoice`): the VAT rate, price basis
+  and line reference come from the original; with no quantity and price the line reverses it in full.
+- **Correcting a final invoice (végszámla):** give the advance deduction lines ("Előleg-…") with
+  `original_line_id` too, fetched with `get_invoice` first. No advance flag is put on them — advance
+  flags exist only when correcting an advance invoice.
 - **Cancellation (sztornó):** when the whole invoice is void. Do not build a correction that cancels
   every line; tell the user that a cancellation is the right document.
 
@@ -110,7 +115,9 @@ Steps: `get_invoice` to show the original → agree the difference with the user
   jóváhagyással; TESZT módban nem küldhető.
 - Kiállított számlát javítani csak helyesbítő számlával (`create_correction_invoice_draft`,
   KÜLÖNBÖZET-sorokkal, csökkentésnél negatív mennyiséggel) vagy sztornóval (teljes visszavonás)
-  lehet; a helyesbítő kiállítása ugyanúgy előnézettel és jóváhagyással megy.
+  lehet; a helyesbítő kiállítása ugyanúgy előnézettel és jóváhagyással megy. Meglévő tétel
+  változásánál a sor az `original_line_id`-vel (a `get_invoice` `line_id`-je) hivatkozzon a tételre.
+  Végszámla helyesbítésénél az előleg-levonás sorait is így adja meg; előleg-jelölés nem kerül rájuk.
 - Hibánál a `retry_after_seconds` szerint várjon; leállított kapcsolatnál
   (`emergency-brake`, `key-suspended`) ne próbálja újra — a cég adminisztrátora
   oldja fel.
