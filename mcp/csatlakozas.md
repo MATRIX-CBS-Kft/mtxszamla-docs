@@ -1,4 +1,4 @@
-<!-- Generált fájl — forrás: mtxszamla.hu 0.31.0. Ne szerkessze kézzel. -->
+<!-- Generált fájl — forrás: mtxszamla.hu 0.32.0. Ne szerkessze kézzel. -->
 
 # MCP-csatlakozás lépésről lépésre
 
@@ -71,16 +71,21 @@ Vagy projekt-szinten, `.mcp.json` fájlban:
 }
 ```
 
-A `/mcp` paranccsal ellenőrizheti, hogy a kilenc tool megjelent. A három kész
+A `/mcp` paranccsal ellenőrizheti, hogy a tizenegy tool megjelent. A négy kész
 parancsot (prompt) a `/` menüben találja: `issue_invoice`, `monthly_invoice_list`,
-`resend_invoice`.
+`resend_invoice`, `correct_invoice`.
 
-## 4. ChatGPT (előkészítve)
+## 4. ChatGPT (egyedi klienssel)
 
-A szerver teljesíti a ChatGPT egyéni MCP-kapcsolatának hitelesítési elvárásait,
-de a teljes átvétel még nem történt meg, ezért támogatott kliensként még nem
-hirdetjük. Ha ki szeretné próbálni, írjon az info@mtxszamla.hu címre: a
-bejelentkezéshez az üzemeltető külön OAuth-klienst vesz fel.
+A ChatGPT egyéni MCP-kapcsolatként, egyedi OAuth-klienssel csatlakozik; ezt az
+info@mtxszamla.hu címen kérheti. A ChatGPT-alkalmazáskönyvtárba való beküldés még
+folyamatban van.
+
+- Éles kapcsolat csak éles módú cégnél hozható létre, és a hozzájárulási oldalon az
+  **éles** módot kell választani (alapból teszt). Teszt-kapcsolattal készült
+  piszkozatból nem lesz éles számla, és a teszt-kapcsolat az éles számlákat nem látja.
+- A biztonságosabb beállítás az „Éles módban csak piszkozat”: az ügynök éles
+  piszkozatot készít, a kiállítás a felületen történik.
 
 ## 5. Más MCP-kliens
 

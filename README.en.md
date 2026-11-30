@@ -1,4 +1,4 @@
-<!-- Generált fájl — forrás: mtxszamla.hu 0.31.0. Ne szerkessze kézzel. -->
+<!-- Generált fájl — forrás: mtxszamla.hu 0.32.0. Ne szerkessze kézzel. -->
 
 # MTX Számla — developer documentation
 
@@ -54,7 +54,7 @@ The full API description is currently available in Hungarian:
 
 - Endpoint: `https://mtxszamla.hu/mcp` (Streamable HTTP; MCP 2026-07-28, the older
   `initialize` handshake also works).
-- Sign-in: **with your account** (OAuth 2.0, Claude) or with an **MCP key**
+- Sign-in: **with your account** (OAuth 2.0: Claude; ChatGPT with a dedicated client) or with an **MCP key**
   (`Authorization: Bearer` or `X-API-Key` header).
 - **Confirmation gate:** the first call of issuing and of sending an email only
   returns a preview; to execute, `confirm=true` is needed after the user's explicit
@@ -67,6 +67,8 @@ The full API description is currently available in Hungarian:
 | `search_products` | find a product by name or SKU |
 | `create_partner` | add a new partner |
 | `create_invoice_draft` | invoice draft (idempotent with `external_reference`) |
+| `create_correction_invoice_draft` | correction invoice draft for an issued invoice, with difference lines |
+| `update_invoice_draft` | change the header and lines of a draft (an issued invoice cannot be changed) |
 | `finalize_invoice` | issuing: preview, then after approval invoice number and NAV data report |
 | `get_invoice` | full data of one invoice |
 | `list_invoices` | paginated invoice list |
@@ -77,6 +79,7 @@ The full API description is currently available in Hungarian:
 | `issue_invoice` | step-by-step invoice issuing with approval |
 | `monthly_invoice_list` | read-only summary of one month's invoices |
 | `resend_invoice` | email an invoice again, with approval |
+| `correct_invoice` | correct an issued invoice, agreeing the difference and with approval |
 
 Connecting step by step: [mcp/mcp/connect.en.md](mcp/mcp/connect.en.md) ·
 Full description: [mcp/mcp-integration.en.md](mcp/mcp-integration.en.md) (a fuller

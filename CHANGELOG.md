@@ -1,4 +1,4 @@
-<!-- Generált fájl — forrás: mtxszamla.hu 0.31.0. Ne szerkessze kézzel. -->
+<!-- Generált fájl — forrás: mtxszamla.hu 0.32.0. Ne szerkessze kézzel. -->
 
 # Változásnapló / Changelog
 
@@ -11,6 +11,19 @@ The repository follows two independent versions: the **MCP tool schema**
 shipped each change is in brackets. The REST API major version is still `v1`.
 
 ## MCP tool-séma / MCP tool schema
+
+### 2.4.0 (0.32.0)
+
+- HU: két új tool: `create_correction_invoice_draft` — helyesbítő számla piszkozata kiállított számlához,
+  különbözet-sorokkal (csökkentésnél negatív mennyiség) és fejléc-adatokkal; `update_invoice_draft` — piszkozat
+  fejlécének és tételeinek módosítása; a kiállítás a `finalize_invoice`-szal megy,
+  előnézettel és jóváhagyással. Új prompt: `correct_invoice`. A `get_invoice` és a `list_invoices` a
+  sztornón és a helyesbítőn jelöli az alapszámlát (`original_invoice`). Meglévő mező nem változott.
+- EN: two new tools: `create_correction_invoice_draft` — a correction invoice draft for an issued invoice, with
+  difference lines (negative quantity to decrease) and header fields; `update_invoice_draft` — change the header
+  and lines of a draft; issuing goes through `finalize_invoice` with preview and
+  approval. New prompt: `correct_invoice`. `get_invoice` and `list_invoices` mark the original invoice of a
+  cancellation or correction (`original_invoice`). No existing field changed.
 
 ### 2.3.0 (0.31.0)
 

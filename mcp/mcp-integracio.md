@@ -1,10 +1,10 @@
-<!-- Generált fájl — forrás: mtxszamla.hu 0.31.0. Ne szerkessze kézzel. -->
+<!-- Generált fájl — forrás: mtxszamla.hu 0.32.0. Ne szerkessze kézzel. -->
 
 # mtxszamla — MCP-integráció: számlázás AI-ügynökből
 
 > Ez a dokumentum az MTX Számla **MCP-szerverének** (Model Context Protocol)
 > használatát ismerteti. Az MCP-szerver a meglévő REST API szolgáltatásrétegét
-> csomagolja kilenc eszközbe (tool), így AI-ügynök vagy MCP-képes fejlesztői
+> csomagolja tizenegy eszközbe (tool), így AI-ügynök vagy MCP-képes fejlesztői
 > eszköz (Claude Code, Codex, saját ügynök) is kiállíthat számlát — **ugyanazon a
 > NAV-köteles úton**, ugyanazokkal a jogszabályi garanciákkal, mint a webes
 > felület és a REST API. Új számlázási logika nincs: a sorszámozás, az Áfa tv.
@@ -17,9 +17,16 @@
 > részeket írja le, a többire hivatkozik.
 >
 > **Két, egymástól független verzió:** az **MCP tool-séma verziója**
-> (`mcp_version`, jelenleg `2.3.0`) minden válaszban és az `X-Mtx-Mcp-Version`
-> fejlécben megjelenik; **ennek a dokumentumnak a kiadása** 2.4 (2026-11-29).
+> (`mcp_version`, jelenleg `2.4.0`) minden válaszban és az `X-Mtx-Mcp-Version`
+> fejlécben megjelenik; **ennek a dokumentumnak a kiadása** 2.5 (2026-11-29).
 > Tool-mező elvétele vagy új kötelező mező kizárólag új főverzióval történik.
+>
+> **2.4.0 (program: 0.32.0):** két új tool: `create_correction_invoice_draft` (4.6/A) —
+> helyesbítő számla piszkozata kiállított számlához, KÜLÖNBÖZET-sorokkal és fejléc-adatokkal;
+> `update_invoice_draft` (4.6/B) — piszkozat fejlécének és tételeinek módosítása. A kiállítás a
+> `finalize_invoice`-szal megy, előnézettel és jóváhagyással. Új prompt: `correct_invoice`
+> (4.11). A `get_invoice` és a `list_invoices` a sztornón és a helyesbítőn jelöli az
+> alapszámlát (`original_invoice`). Meglévő mező nem változott, a kliensnek nincs teendője.
 >
 > **2.3.0 (program: 0.31.0):** a szerver az MCP **2026-07-28**-as protokollját
 > szolgálja ki (`server/discover`, munkamenet és `initialize` nélkül, a kérés
@@ -76,7 +83,7 @@ egy API-kulcsot kell megadnia.
 | Átvitel | Streamable HTTP, JSON-RPC 2.0, `POST /mcp` |
 | Hitelesítés | `Authorization: Bearer <API-kulcs>` — cég-kötött **MCP-kulcs** (az API-kapcsolatok oldal MCP fülén); REST-kulccsal `403 key-kind-mismatch` (0.14.0) |
 | Szerver neve | `MTX Számla` |
-| Eszközök | 9 tool (4. fejezet) |
+| Eszközök | 11 tool (4. fejezet) |
 | Erőforrások | 2 resource: `mtx://company/context`, `mtx://invoice/{id}/pdf` |
 | Nyelv | minden tool-leírás és hiba kétnyelvű: **angol az első, magyar a második sor**; a tool- és resource-cím egy sorban „magyar / angol” (2.1.0) |
 
@@ -142,6 +149,8 @@ az `invoice:send-email`. A scope-okat a kulcs kiadásakor lehet kijelölni
 | `search_products` | Termékkeresés / Search products | csak olvas | `product:read` | csak olvas |
 | `create_partner` | Új partner / Create partner | ír, nem romboló | `partner:write` | kliens-tesztmódú (csak piszkozat) kulccsal is hívható |
 | `create_invoice_draft` | Számla-piszkozat / Invoice draft | ír, nem romboló, idempotens, open world (NAV adószám-ellenőrzés) | `invoice:create` | sorszám és NAV-adatszolgáltatás nélkül |
+| `create_correction_invoice_draft` | Helyesbítő piszkozat / Correction draft | ír, nem romboló, idempotens | `invoice:create` | sorszám és NAV-adatszolgáltatás nélkül; kliens-tesztmódú kulccsal is hívható |
+| `update_invoice_draft` | Piszkozat módosítása / Update draft | ír, nem romboló, idempotens | `invoice:create` | csak piszkozat; a korábbi `preview_hash` érvénytelen lesz |
 | `finalize_invoice` | Számla kiállítása / Finalize invoice | romboló (visszafordíthatatlan) | `invoice:create` | nem kliens-tesztmódú kulcs; `confirm` kapu |
 | `get_invoice` | Számla lekérése / Get invoice | csak olvas | `invoice:read` | csak olvas |
 | `list_invoices` | Számlalista / List invoices | csak olvas | `invoice:read` | csak olvas |
@@ -260,7 +269,9 @@ NAV-lekérdezés (queryTaxpayer) a partner-felvételnél nincs.
 `validation-failed`, mezőnkénti sorokkal, egy körben az összes hibával. Nem
 idempotens: **előbb keressen** (`search_partners`), és csak találat nélkül
 hozzon létre. Naplózott esemény: `mcp.partner_created` (partner azonosítója, neve,
-cég).
+cég). A partnertörzs **üzemmódtól független**: a teszt módú kulccsal vagy kapcsolattal
+felvett partner is a cég közös törzsébe kerül, és éles módban is látszik (az
+üzemmód-szétválasztás a bizonylatokra és a sorszámkörökre vonatkozik).
 
 ### 4.5 `create_invoice_draft` — számla-piszkozat
 
@@ -382,6 +393,69 @@ módosított piszkozat új kérést indít. A jóváhagyás pillanatában minden
 (korlát, vészfék, sáv, felfüggesztés, forrás, partner) újra lefut — ha valamelyik
 megállítja, a kérés jóváhagyásra vár tovább.
 
+### 4.6/A `create_correction_invoice_draft` — helyesbítő számla piszkozata (0.32.0)
+
+Kiállított számla nem módosítható; a változás helyesbítő számlával (NAV: MODIFY,
+`modificationIndex`) vagy sztornóval rögzíthető. A tool a helyesbítő **piszkozatát**
+hozza létre — ugyanazon az úton, mint a webes számlaszerkesztő, ugyanazzal a
+szabálykönyvvel.
+
+**Bemenet:** `invoice_id` (kötelező, a helyesbítendő véglegesített számla),
+`external_reference` (kötelező, idempotencia-kulcs; a helyesbítők saját névterében —
+egy azonos referenciájú normál piszkozattal nem ütközik), `lines` (kötelező, 1–200
+**különbözet-sor**, a `create_invoice_draft` sor-mezőivel), `modification_reason`
+(nem kötelező; üresen a kiállításkor töltődik ki), `expected_gross_total` (nem
+kötelező; a különbözet bruttója, csökkentésnél negatív).
+
+**Fejléc-adatok (nem kötelező):** `fulfillment_date`, `payment_due_date`, `payment_method`,
+`paid_on_issue`, `notes`, `payment_notes`, `language`, `exchange_rate` — ugyanaz a kör, mint a
+számlaszerkesztő helyesbítő módjában. A meg nem adott mező az alapszámlából öröklődik (a
+teljesítés, a határidő, a fizetési mód, a pénznem, az árfolyam, a nyelv, a megjegyzés és a
+vevő adatai). A kelt nem állítható (a kiállítás napja lesz); a pénznemet és a vevőt a
+szabálykönyv köti.
+
+**Különbözet-sor:** a sor azt írja le, **mennyivel változik** az alapszámla, nem a
+teljes új tartalmat. Csökkentésnél a mennyiség negatív (`"-1"`), növelésnél pozitív;
+**nulla mennyiség nem adható meg** (`validation-failed`). Az egységár pozitív marad;
+az előjel a mennyiségen van (kanonikus alak).
+
+**Kapuk:** `invoice:create` scope; az alapszámla csak a kulcs cégén, üzemmódjában és
+— kapcsolat-kötött kulcsnál — a saját kapcsolatán belül látszik (egyébként
+`not-found`). Piszkozat, sztornó és díjbekérő nem helyesbíthető; a szabálykönyv
+blokkoló szabályai (például párhuzamos helyesbítő-piszkozat, sztornózott alapszámla)
+`modification-rule` hibát adnak a szabálykódok listájával (`errors.rules`). A
+kliens-tesztmódú kulcs is létrehozhatja a piszkozatot; kiállítani nem tudja.
+
+**Kimenet:** a piszkozat összesítője (`type: CORRECTION`) + `original_invoice_id`,
+`original_invoice_number`, `modification_index` (a kiállításkor kap értéket),
+`duplicate`, `draft_only`, `warnings`.
+
+**Kiállítás:** `finalize_invoice` — `confirm=false` előnézet, majd a felhasználó
+kifejezett jóváhagyása után `confirm=true` az előnézet `preview_hash`-ével, mint a
+normál számlánál. A helyesbítő a kulcs üzemmódját követi: teszt-kapcsolattal készült
+piszkozatból nem lesz éles számla.
+
+**Helyesbítő vagy sztornó?** Ha a számla egészében érvénytelen, a sztornó a megfelelő
+bizonylat; ne készítsen minden sort kioltó helyesbítőt.
+
+### 4.6/B `update_invoice_draft` — piszkozat módosítása (0.32.0)
+
+Egy **piszkozat** (normál vagy helyesbítő) fejlécének és/vagy tételeinek módosítása, a
+számlaszerkesztő mentésével azonos úton.
+
+**Bemenet:** `invoice_id` (kötelező); a fejléc-adatok közül bármelyik (lásd 4.6/A);
+`modification_reason` (csak helyesbítőn és sztornón hat); `lines` (nem kötelező — megadva a
+**teljes** tétellistát cseréli). Normál piszkozaton a mennyiség pozitív; helyesbítő
+piszkozaton előjeles különbözet, nulla nélkül. Csak a megadott mezők változnak.
+
+**Nem módosítható:** kiállított számla (`conflict` — javítása helyesbítővel vagy sztornóval),
+a kelt, a pénznem és a vevő. Idegen cég, más üzemmód vagy más kapcsolat piszkozata
+`not-found`. Helyesbítő piszkozaton a szabálykönyv a mentéskor fut (`modification-rule`).
+
+**Előnézet:** a tartalom változásával a korábbi előnézet `preview_hash`-e érvénytelen; a
+`finalize_invoice` ilyenkor `preview-stale` hibát ad. Módosítás után kérjen új előnézetet,
+és azt hagyassa jóvá.
+
 ### 4.7 `get_invoice` — egy számla lekérdezése
 
 **Bemenet:** **pontosan az egyik**: `invoice_id` vagy `invoice_number` (pontos
@@ -396,6 +470,9 @@ A `partner` blokk piszkozaton a partnertörzs aktuális, a kiállításkor várh
 adja (a számlán megjelenő név, adóazonosító, cím, e-mail); a kiállított számlán a
 kiállításkor rögzített adatokat, amelyekre a törzs későbbi módosítása nem hat. A
 `list_invoices` és a REST számla-végpontok ugyanígy működnek.
+
+Sztornón és helyesbítőn az `original_invoice` (`invoice_id`, `invoice_number`) az
+alapszámlát jelöli (0.32.0); más bizonylaton `null`.
 
 **Láthatóság:** csak a kulcs saját cégének, **üzemmódjának** és **kapcsolatának**
 bizonylata. Idegen cég, a másik üzemmód vagy másik kapcsolat bizonylata
@@ -419,8 +496,9 @@ A válaszméretet a három lapozó toolra (`list_invoices`, `search_partners`,
 a következő hívás `cursor` mezőjébe kell másolni, változtatás nélkül; az utolsó
 oldalon `null`. Hibás kurzorra `validation-failed`. Egy listaelem tömör (tételsor
 nélkül; a partnerből `id`, `name`, `tax_number`), és tartalmazza a
-`pdf_resource_uri`-t és az `email_delivery` mezőt (a legutóbbi elküldött vevői levél
-kézbesítése, `null`, ha nincs követési adat). A teljes bizonylatot a `get_invoice` adja.
+`pdf_resource_uri`-t, az `email_delivery` mezőt (a legutóbbi elküldött vevői levél
+kézbesítése, `null`, ha nincs követési adat) és — sztornón és helyesbítőn — az
+`original_invoice` alapszámla-jelölést. A teljes bizonylatot a `get_invoice` adja.
 
 ### 4.9 `send_invoice_email` — számla küldése e-mailben (`confirm` kapuval)
 
@@ -465,7 +543,7 @@ harmadik félnek.
 
 ### 4.11 Promptok (kész parancsok)
 
-A szerver három promptot hirdet (`prompts/list`, `prompts/get`). A Claude Code a
+A szerver négy promptot hirdet (`prompts/list`, `prompts/get`). A Claude Code a
 `/` menüben perjeles parancsként mutatja őket. A prompt **csak szöveget ad** a
 modellnek: adatot nem olvas, jogkört nem ad; a toolok kapui (scope, ÁSZF,
 korlátok, előnézet és jóváhagyás) változatlanul érvényesek. A szöveg angol, a
@@ -477,6 +555,7 @@ végén azzal a kéréssel, hogy a modell a felhasználó nyelvén válaszoljon;
 | `issue_invoice` | `buyer` (kötelező), `items`, `payment_method` | a 9. fejezet munkamenete: `get_context` → vevő → piszkozat → előnézet (`confirm=false`) → kiállítás csak kifejezett jóváhagyás után |
 | `monthly_invoice_list` | `month` (`ÉÉÉÉ-HH`, alapból az aktuális hónap) | a hónap számlái lapozva, összesítve pénznemenként, NAV- és fizetési állapot szerint; csak olvas |
 | `resend_invoice` | `invoice_number` (kötelező) | `get_invoice` → `send_invoice_email` előnézet → küldés külön jóváhagyás után; TESZT módban nem küld |
+| `correct_invoice` | `invoice_number` (kötelező) | `get_invoice` → a különbözet egyeztetése → `create_correction_invoice_draft` → előnézet → kiállítás csak kifejezett jóváhagyás után; teljes visszavonásnál a sztornót javasolja |
 
 Az argumentum értéke idézett adatként, egy sorban, legfeljebb 500 karakterig
 kerül a szövegbe. Hiányzó kötelező vagy hibás alakú argumentumra a válasz
@@ -833,12 +912,14 @@ kiszolgáló nem nyilvános, ezért a próba az éles végponton, TESZT-kulccsal
 naplója a beérkezett fejléc **alakját** rögzíti (van-e `Authorization`/`X-API-Key`, a kulcs
 előtagja) — a kulcs értékét soha.
 
-### ChatGPT (egyéni MCP-kapcsolat — előkészítve, még nem igazolt)
+### ChatGPT (egyéni MCP-kapcsolat, egyedi OAuth-klienssel)
 
 A szerver a ChatGPT egyéni MCP-kapcsolatának hitelesítési elvárásait teljesíti
 (erőforráshoz kötött token, `iss` a válaszban, S256, teljes tool-jelölés és
-kimeneti séma), de valódi ChatGPT-fiókkal végigvitt átvétel **még nem történt**,
-ezért támogatott kliensként nem hirdetjük. A bekötés menete:
+kimeneti séma). A ChatGPT egyedi, kérésre felvett OAuth-klienssel kapcsolódik; a
+valódi ChatGPT-fiókkal végzett olvasó és partnerfelvételi hívások élesen sikeresek
+(2026. november). A teljes kiállítási út (piszkozat → előnézet → kiállítás) átvétele
+és a ChatGPT-alkalmazáskönyvtárba való beküldés még folyamatban van. A bekötés menete:
 
 1. A ChatGPT kapcsolat-felületén egyéni MCP-szerver, URL `https://mtxszamla.hu/mcp`,
    hitelesítés: **OAuth**. A felület megadja a visszahívási címet (callback).
@@ -846,6 +927,13 @@ ezért támogatott kliensként nem hirdetjük. A bekötés menete:
    kapott kliensazonosítót és titkot csak a ChatGPT beállító felületére írja be.
 3. A kapcsolódás a Claude-éval azonos hozzájárulási oldalon megy végig (cég,
    mód, jogkörök); a többi lépés a fenti Claude-szakasz 3–4. pontja szerint.
+
+**Üzemmód:** éles kapcsolat csak éles módú cégnél hozható létre, és a hozzájárulási
+oldalon az **éles** módot kell választani (alapból teszt, és cégváltáskor visszaáll
+tesztre). Teszt-kapcsolattal készült piszkozatból nem lesz éles számla, és a
+teszt-kapcsolat az éles számlákat nem látja. ChatGPT-hez a biztonságosabb beállítás
+az „Éles módban csak piszkozat”: az ügynök éles piszkozatot készít, a kiállítás a
+felületen történik.
 
 Az átvételi menetet (olvasás, piszkozat + előnézet, megszakítás, jóváhagyás,
 negatív esetek) teszt üzemű céggel kell végezni.

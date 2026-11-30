@@ -1,4 +1,4 @@
-<!-- Generált fájl — forrás: mtxszamla.hu 0.31.0. Ne szerkessze kézzel. -->
+<!-- Generált fájl — forrás: mtxszamla.hu 0.32.0. Ne szerkessze kézzel. -->
 
 # MTX Számla — fejlesztői dokumentáció
 
@@ -51,7 +51,7 @@ OpenAPI: [api/openapi.yaml](api/openapi.yaml) (a futó rendszerből is:
 
 - Végpont: `https://mtxszamla.hu/mcp` (Streamable HTTP; MCP 2026-07-28, a régebbi
   `initialize`-os egyeztetés is működik).
-- Belépés: **bejelentkezéssel** (OAuth 2.0, Claude) vagy **MCP-kulccsal**
+- Belépés: **bejelentkezéssel** (OAuth 2.0: Claude; ChatGPT egyedi klienssel) vagy **MCP-kulccsal**
   (`Authorization: Bearer` vagy `X-API-Key` fejléc).
 - **Megerősítési kapu:** a kiállítás és a levélküldés első hívása csak előnézetet
   ad; a végrehajtáshoz a felhasználó kifejezett jóváhagyása után `confirm=true`
@@ -64,6 +64,8 @@ OpenAPI: [api/openapi.yaml](api/openapi.yaml) (a futó rendszerből is:
 | `search_products` | termék keresése név vagy cikkszám alapján |
 | `create_partner` | új partner felvétele |
 | `create_invoice_draft` | számla-piszkozat (idempotens `external_reference`-szel) |
+| `create_correction_invoice_draft` | helyesbítő számla piszkozata kiállított számlához, különbözet-sorokkal |
+| `update_invoice_draft` | piszkozat fejlécének és tételeinek módosítása (kiállított számla nem módosítható) |
 | `finalize_invoice` | kiállítás: előnézet, majd jóváhagyás után sorszám és NAV-adatszolgáltatás |
 | `get_invoice` | egy számla teljes adata |
 | `list_invoices` | számlák listája, lapozva |
@@ -74,6 +76,7 @@ OpenAPI: [api/openapi.yaml](api/openapi.yaml) (a futó rendszerből is:
 | `issue_invoice` | lépésenkénti számlakiállítás jóváhagyással |
 | `monthly_invoice_list` | egy hónap számláinak összesítése, csak olvas |
 | `resend_invoice` | számla újraküldése e-mailben, jóváhagyással |
+| `correct_invoice` | kiállított számla helyesbítése, a különbözet egyeztetésével és jóváhagyással |
 
 Csatlakozás lépésről lépésre: [mcp/mcp/csatlakozas.md](mcp/mcp/csatlakozas.md) ·
 Teljes leírás: [mcp/mcp-integracio.md](mcp/mcp-integracio.md) ·

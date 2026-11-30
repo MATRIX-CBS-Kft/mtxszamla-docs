@@ -1,4 +1,4 @@
-<!-- Generált fájl — forrás: mtxszamla.hu 0.31.0. Ne szerkessze kézzel. -->
+<!-- Generált fájl — forrás: mtxszamla.hu 0.32.0. Ne szerkessze kézzel. -->
 
 ---
 name: mtx-invoicing
@@ -61,6 +61,27 @@ emailing them. A Hungarian summary is at the end.
    recipient and the subject → after a separate approval, `confirm=true`. In TEST
    mode sending is not possible (`test-mode-email` error) — say so.
 
+## Correcting an issued invoice
+
+An issued invoice can never be edited. Two documents exist for changes:
+
+- **Correction invoice** (`create_correction_invoice_draft`): when something on the invoice changes — a
+  quantity, a price, a line added or removed. The lines are the **difference** only, not the full new
+  content: a negative quantity decreases (e.g. one item fewer: quantity `-1` with the original unit
+  price), a positive quantity adds. Quantity is never zero.
+- **Cancellation (sztornó):** when the whole invoice is void. Do not build a correction that cancels
+  every line; tell the user that a cancellation is the right document.
+
+Header fields (fulfillment date, due date, payment method, notes, language, exchange rate) can be
+given with the correction; what you omit is inherited from the original. A draft (normal or
+correction) can be changed later with `update_invoice_draft` — only drafts; after a change the
+previous preview is void, so preview again before confirming.
+
+Steps: `get_invoice` to show the original → agree the difference with the user →
+`create_correction_invoice_draft` with a new `external_reference` → read back the difference totals →
+`finalize_invoice` with `confirm=false` → only after explicit approval `confirm=true` with the
+`preview_hash`. Only invoices your key can see (same company, mode and connection) can be corrected.
+
 ## Errors
 
 - `validation-failed`: the result lists what to fix, field by field, in English and
@@ -87,6 +108,9 @@ emailing them. A Hungarian summary is at the end.
   kifejezett jóváhagyása után `confirm=true` az előnézet `preview_hash`-ével.
 - A kiállítás visszafordíthatatlan. E-mailt csak kérésre küldjön, külön
   jóváhagyással; TESZT módban nem küldhető.
+- Kiállított számlát javítani csak helyesbítő számlával (`create_correction_invoice_draft`,
+  KÜLÖNBÖZET-sorokkal, csökkentésnél negatív mennyiséggel) vagy sztornóval (teljes visszavonás)
+  lehet; a helyesbítő kiállítása ugyanúgy előnézettel és jóváhagyással megy.
 - Hibánál a `retry_after_seconds` szerint várjon; leállított kapcsolatnál
   (`emergency-brake`, `key-suspended`) ne próbálja újra — a cég adminisztrátora
   oldja fel.

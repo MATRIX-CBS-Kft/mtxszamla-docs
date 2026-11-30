@@ -1,4 +1,4 @@
-<!-- Generált fájl — forrás: mtxszamla.hu 0.31.0. Ne szerkessze kézzel. -->
+<!-- Generált fájl — forrás: mtxszamla.hu 0.32.0. Ne szerkessze kézzel. -->
 
 # Connecting to MCP step by step
 
@@ -70,16 +70,21 @@ Or per project, in a `.mcp.json` file:
 }
 ```
 
-The `/mcp` command shows whether the nine tools are available. The three ready-made
+The `/mcp` command shows whether the eleven tools are available. The four ready-made
 commands (prompts) are in the `/` menu: `issue_invoice`, `monthly_invoice_list`,
-`resend_invoice`.
+`resend_invoice`, `correct_invoice`.
 
-## 4. ChatGPT (prepared)
+## 4. ChatGPT (dedicated client)
 
-The server meets the authentication requirements of ChatGPT's custom MCP
-connection, but the full acceptance test has not been done yet, so it is not
-advertised as a supported client. If you would like to try it, write to
-info@mtxszamla.hu: the operator registers a separate OAuth client for sign-in.
+ChatGPT connects as a custom MCP connection with a dedicated OAuth client; you can
+request it at info@mtxszamla.hu. The submission to the ChatGPT app directory is
+still in progress.
+
+- A live connection can only be created for a company in live mode, and **live** mode
+  must be chosen on the consent page (test by default). A draft made with a test
+  connection never becomes a live invoice, and a test connection cannot see live invoices.
+- The safer setting is "Drafts only in live mode": the agent prepares live drafts and
+  issuing happens in the app.
 
 ## 5. Other MCP clients
 
