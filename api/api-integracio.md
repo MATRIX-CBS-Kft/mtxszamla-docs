@@ -1,4 +1,4 @@
-<!-- Generált fájl — forrás: mtxszamla.hu 0.32.1. Ne szerkessze kézzel. -->
+<!-- Generált fájl — forrás: mtxszamla.hu 0.40.0. Ne szerkessze kézzel. -->
 
 # mtxszamla — API-integrációs dokumentáció külső alkalmazásoknak
 
@@ -24,6 +24,14 @@
 
 ### Változásjegyzék (a dokumentum kiadásai)
 
+- **Más programban kiállított számlák:** új végpontok külső számlák helyesbítésére és sztornózására, valamint külső előlegszámlák beszámítására (`/external-invoices…`, 5.15). A `GET /external-invoices/{id}` a kiválasztott külső számla tételeit is visszaadja. Új végpont az MTX Számlában kiállított számlához tartozó helyesbítő piszkozat létrehozására (`POST /invoices/{id}/corrections`). Az `Invoice` új, `null` értéket is felvehető `external_base` mezővel bővült. Új hibakódok: `external-chain` (422) és `external-chain-changed` (409). A meglévő végpontok és mezők a leírt bővítéseken túl változatlanok.
+- **0.33.0 (kiállításkori kiegyenlítés és készpénz, egyéni vállalkozó és adószámos
+  magánszemély):** a `paid_on_issue` és az előlegszámla `mark_paid` kapcsolója
+  bekapcsolt fizetés-eseménysor mellett is használható; a kiegyenlítés a webes
+  felülettel azonos szabálykészleten rögzül (5.1, 5.4, 5.14). A `CASH` fizetési mód
+  ezeknél a cégformáknál a kiegyenlítés-végponton, a díjbekérő kiegyenlítésén és az
+  előlegszámlán is elfogadott (7.); társas cégnél változatlanul `422`. A korábbi
+  `422 errors.mark_paid` (0.30.0) megszűnt.
 - **0.23.0 (elektronikus bélyegző, additív):** a számla-válasz új `seal_status` és
   `sealed_at` mezője, a PDF-végpont `X-Seal-Status` fejléce és az új
   `invoice.sealed` webhook (5.6, 5.13, 8.). Bekapcsolt bélyegzésnél a PDF-végpont a
@@ -215,8 +223,12 @@ GET /api/v1/ping        (nem igényel scope-ot)
   "ip_restriction": "enforced",
   "subscription": {
     "status": "trial",
-    "document_quota": { "used": 120, "limit": 10000, "percent": 1, "reserve_only": false, "starts_on": "2026-10-27", "ends_on": "2027-10-26" }
-  }
+    "document_quota": { "used": 120, "limit": 10000, "percent": 1, "reserve_only": false, "starts_on": "2026-10-27", "ends_on": "2027-10-26" },
+    "period_source": "trial",
+    "period_ends_on": "2027-10-26",
+    "write_locked_after": "2026-12-03"
+  },
+  "payments": { "cash_settlement": false }
 }
 ```
 
@@ -225,6 +237,17 @@ A **`subscription`** az előfizetés állapota (`trial`, `active`, `locked`, `do
 véglegesített bizonylat beleszámít; az utolsó 50 darab (`reserve_only: true`)
 sztornóra és helyesbítő okiratra van fenntartva, kimerült keretnél a kiállító
 kérés `422`. Zárolt előfizetésnél minden író kérés elutasított.
+
+A 0.33.1 óta a `subscription` blokk három további mezőt ad (a meglévők nem
+változtak): **`period_source`** — a ma futó előfizetési időszak forrása
+(`trial`, `payment`, `manual_extension`, `coupon`); **`period_ends_on`** — az
+időszak utolsó napja; **`write_locked_after`** — az a nap, amely után a cég
+fizetés nélkül zárolódik (csak `trial` és `active` állapotban; próbaidőben csak
+érvényes NAV technikai felhasználó rögzítése után, addig `null`). Mentes cégnél,
+vagy ha ma nincs futó időszak, ezek értéke `null`. A válasz gyökerében a
+**`payments.cash_settlement`** megmondja, hogy a cégnél az API-n rögzíthető-e
+készpénzes kiegyenlítés (egyéni vállalkozó és adószámos magánszemély: `true`,
+pénztárbizonylat nélkül; minden más cégforma: `false`).
 
 Integráció első lépéseként ajánlott. Minden válasz `X-Mtx-Mode: test|live`
 fejlécet ad; a külső alkalmazás ezt jelenítse meg a saját admin felületén
@@ -382,6 +405,14 @@ effektív módban hatásos** (lásd a 4. fejezet döntési tábláját): `test` 
 módban — tesztkulcson, vagy éles kulcson teszt módú cégnél — bekapcsolt állapota
 ellenére is normál **TESZT-számla** készül, és a válaszban nincs draft-only jelzés.
 
+**Egygombos partner-összekötés.** Éles kiszolgálón az első összekötés alapértelmezés szerint bekapcsolt piszkozat móddal
+ad éles kulcsot (`draft_only: true`). Az **API-kapcsolatok** oldalon a partnerkapcsolat szerkesztésénél a **„Piszkozat
+mód”** résznél állítható.
+
+Piszkozat módban a díjbekérő továbbra is véglegesíthető. Kikapcsolás után a korábban ebben a módban készült
+számlapiszkozat véglegesítésére az API `409 draft-only-artifact` választ ad. A partner felületéről indított élesítés
+menetéről a partner tájékoztatja az integrátort.
+
 **Hogyan igényelhető:** a kapcsoló az API-n keresztül nem állítható — kizárólag
 a számlázó felületén kapcsolható, a *Rendszer → API-kapcsolatok → kulcs
 szerkesztése → Kliens-tesztmód* úton (cégadmin jogosultsággal). A kliens-projekt
@@ -468,6 +499,12 @@ A bizonylat életciklusa az API-n két állapotból áll, és a határ köztük 
   véglegesíthető (`409 draft-only-artifact`, 4.1). A már **véglegesített**
   bizonylat az ismételt kérésre változatlanul tér vissza (`duplicate: true`),
   rajta semmi nem fut újra.
+- **Előnézet-piszkozat** (0.35.0): a `draft_purpose: "preview"` mezővel
+  (`finalize: false` mellett) létrehozott piszkozat az integrátor előnézetének
+  jelölt. Ha 30 napon belül nem véglegesítik (`POST /invoices/{id}/finalize`),
+  a rendszer a napi takarításkor törli. A jelöletlen piszkozat
+  és a véglegesített bizonylat sosem törlődik automatikusan. `finalize: true`
+  mellett a mező 422-t ad.
 - **Véglegesített bizonylat** (van sorszáma): **nem módosítható és nem
   törölhető.** Az API szándékosan nem kínál `PUT`/`PATCH`/`DELETE` műveletet a
   számlákra, és a védelem nem csak a végpontok hiánya: a rendszer modell-szintű
@@ -785,14 +822,14 @@ olvasásra jelzi.
 | `issue_date` | `YYYY-MM-DD` | **nem** | **elhagyandó** — a keltet a szerver adja (5.1/A); ha küldi, csak a mai nap fogadható el, más érték `422` |
 | `fulfillment_date` | `YYYY-MM-DD` | igen* | teljesítés napja |
 | `payment_due_date` | `YYYY-MM-DD` | nem | üresen a partner `default_payment_days` értékéből számítódik; a keltnél **korábbi is lehet** (5.1/A); készpénzes módnál a kiállítás napja. Ha így is üres marad, a véglegesítés (`finalize: true`) normál számlán, végszámlán és díjbekérőn **422** (`errors.payment_due_date`) — kivéve készpénz, `paid_on_issue` vagy nulla fizetendő |
-| `payment_method` | enum | nem | `TRANSFER`/`CARD`/`CASH`/`VOUCHER`/`OTHER` — `CASH` csak a mai teljesítéssel és határidővel (169. § validátor); készpénzes **kiegyenlítés** rögzítése viszont az API-n tiltott (5.4) |
+| `payment_method` | enum | nem | `TRANSFER`/`CARD`/`CASH`/`VOUCHER`/`OTHER` — `CASH` csak a mai teljesítéssel és határidővel (169. § validátor); készpénzes **kiegyenlítés** rögzítése az API-n csak egyéni vállalkozónál és adószámos magánszemélynél engedett (5.4, 7.) |
 | `currency` | 3 betű, nagybetűs | igen* | pl. `HUF`, `EUR` |
 | `exchange_rate` | decimális **string**, max 6 tizedes | nem | csak devizás számlán; üresen véglegesítéskor az MNB-árfolyam töltődik be |
 | `language` | `hu` \| `hu-en` | nem | a **számlakép** nyelvpárja (nem az API nyelve); az `advance_invoice_ids` ágon is megadható, és felülírja az előlegtől örökölt értéket |
 | `notes` | string, max 5000 | nem | a számlaképre kerülő megjegyzés |
 | `payment_notes` | string, max 2000 | nem | a számlakép „Fizetési adatok” blokkjában megjelenő szöveg |
 | `settles_proforma_id` | integer | nem | kifizetett díjbekérő, amelynek kiegyenlítése a kiállításkor átkerül erre a saját tételsoros számlára (lásd fent); csak `finalize: true` mellett |
-| `paid_on_issue` | bool | nem (alap `false`) | „A számla fizetve” opció: FIZETVE-sáv a számlaképen + véglegesítéskor automatikus kiegyenlítés (kelte = kiállítás napja, forrás `AUTO`) |
+| `paid_on_issue` | bool | nem (alap `false`) | „A számla fizetve” opció: FIZETVE-sáv a számlaképen + véglegesítéskor automatikus kiegyenlítés (kelte = kiállítás napja, forrás `AUTO`). Készpénzes számlán társas cégnél nem rögzül automatikusan (a pénztári nyugtázás zárja), egyéni vállalkozónál és adószámos magánszemélynél igen. Bekapcsolt fizetés-eseménysor mellett a rögzítés a felülettel azonos szabálykészleten megy (5.4); ha ott elutasul (pl. írástiltás: `409 payment-events-not-available`), a számla sem véglegesül, sorszám nem fogy |
 | `finalize` | bool | nem (alap `false`) | `true` → azonnali véglegesítés + NAV-adatszolgáltatás |
 | `send_email` | bool | nem (alap `false`) | a bizonylat kiállítása UTÁN e-mail megy a vevő címére a tárolt PDF-fel. A flag a **piszkozaton rögzül**, ezért `finalize=false` mellett is megadható: a későbbi `POST /invoices/{id}/finalize` már ebből küld. Vevő-e-mail hiányában a kiállítás nem akad el, a küldés kimarad (naplózott okkal). TESZT üzemmódú bizonylatnál (teszt-kulcs, vagy teszt módú cég) a flag hatástalan: a levél nem megy ki, a válasz `email_on_finalize: false` értéke jelzi — a kérés nem bukik el, de a partner valódi címére nem mehet levél egy nem valódi számlával |
 | `email_template_id` | integer | nem | a `send_email` levelének sablonja a cég sablonjai közül (kihagyva: automatikus választás típus és nyelv szerint). Idegen cég sablonja `422` |
@@ -994,7 +1031,8 @@ A `PATCH /paid` kérése:
 ```
 
 Válasz `data` (a kiegyenlítés) + `meta`: `{duplicate, overpaid, warning,
-invoice_payment_status, invoice_paid_amount}`. **Készpénz (`CASH`) az API-n tiltott.**
+invoice_payment_status, invoice_paid_amount}`. **Készpénz (`CASH`) csak egyéni
+vállalkozónál és adószámos magánszemélynél fogadott** (7.); társas cégnél `422`.
 A díjbekérő nem adóügyi bizonylat — NAV-adatszolgáltatás nincs. Számla és díjbekérő
 AZONOS `external_reference`-szel is létrehozható (külön bizonylat-fajta).
 
@@ -1032,8 +1070,8 @@ számla „Fizetett" (`PAID`) állapotba kerül.
 > fizetendőjű végszámla pedig a kiállítás pillanatában `PAID` (5.13) — ezekre
 > nem kell külön hívás.
 
-Kérés (`CARD` = bankkártya; `CASH` az API-n tiltott — csak
-`TRANSFER`/`CARD`/`VOUCHER`/`OTHER`):
+Kérés (`CARD` = bankkártya; `CASH` csak egyéni vállalkozónál és adószámos
+magánszemélynél — társas cégnél `TRANSFER`/`CARD`/`VOUCHER`/`OTHER`, lásd 7.):
 
 ```json
 {
@@ -1069,8 +1107,10 @@ nyilvántartásába:
   `meta.duplicate=true`);
 - ha a cég fizetés-eseménysora írástiltás alatt áll,
   `409 payment-events-not-available`;
-- előlegszámla `mark_paid: true` opcióval nem állítható ki (`422`,
-  `errors.mark_paid`): a fizetést a kiállítás után ezzel a hívással rögzítse.
+- a `CASH` fizetési mód elfogadott: a kiegyenlítés pénztárbizonylat nélkül rögzül
+  (ezeknél a cégformáknál házipénztár vezetése nem kötelező);
+- a kiállításkori kiegyenlítés (`paid_on_issue`, előlegszámla `mark_paid`) is ezen
+  a szabálykészleten rögzül (0.33.0 óta; korábban a `mark_paid` itt `422` volt).
 
 Kikapcsolt fizetés-eseménysornál és más cégformánál a régi út fut (mint a webes
 felületen): a `confirm_overpayment` mezőt a szerver figyelmen kívül hagyja, a
@@ -1606,9 +1646,9 @@ POST /api/v1/advance-invoices
 | **Mezőkészlet** | A `POST /invoices` mezői (vevő: `partner_id` VAGY inline `buyer`), DE a `lines` és a `fulfillment_date` itt **kötelező**, és **tiltott** (`422`): `paid_on_issue`, `online_payment`, `proforma_id`, `advance_invoice_ids`. |
 | **`fulfillment_date`** | A pénz **tényleges beérkezésének** napja (Áfa tv. 59. § — az előlegnél az átvétel a teljesítés), nem a majdani szolgáltatásnyújtásé. |
 | **Idempotencia** | Ugyanaz az `external_kind = 'advance'` névtér, mint a díjbekérős úton (5.13) — azonos referenciával a két út SEM hoz létre két előlegszámlát; ismételt hívás → `200` + `duplicate: true`. |
-| **`mark_paid`** | Kiegyenlítettre jelölés a kiállítással egy menetben (csak `finalize: true` mellett, `payment_method`-dal). Ettől lesz kitöltve a `paid_at`, amit a NAV `advancePaymentDate` elsődleges forrásként használ. |
+| **`mark_paid`** | Kiegyenlítettre jelölés a kiállítással egy menetben (csak `finalize: true` mellett, `payment_method`-dal). Ettől lesz kitöltve a `paid_at`, amit a NAV `advancePaymentDate` elsődleges forrásként használ. Minden cégformán kérhető; egyéni vállalkozónál és adószámos magánszemélynél bekapcsolt fizetés-eseménysor mellett a felülettel azonos szabálykészleten rögzül (5.4) — ha ott elutasul, az előlegszámla sem véglegesül, sorszám nem fogy. |
 | **`finalize` alapértéke `false`** | Az előlegszámla NAV-adatszolgáltatás-köteles — a piszkozat előbb ellenőrizhető, majd `POST /invoices/{id}/finalize`. |
-| **Készpénz** | `CASH` az API-n tiltott (`422`) — ahhoz pénztárbizonylat-pár kell (webes felület). |
+| **Készpénz** | `CASH` társas cégnél tiltott (`422`, `errors.payment_method`) — ahhoz pénztárbizonylat-pár kell (webes felület). Egyéni vállalkozónál és adószámos magánszemélynél elfogadott, a kiegyenlítés pénztárbizonylat nélkül rögzül. |
 | **Sor-elnevezés (ajánlott)** | A sor a **szolgáltatást** nevezze meg, ne az „előleg" szót (a bizonylattípus úgyis jelöli): pl. `"Szállásdíj — foglalás 12345"`. A végszámla ügyleti tételei az előlegről másolódnak, ezért a jó megnevezés ott is megjelenik. |
 | **Végszámla** | `POST /invoices` + `advance_invoice_ids` (5.13). Díjbekérő híján az ügyleti tételek az **előlegszámláról** másolódnak; teljes fedezetnél a fizetendő nulla — ez a helyes eredmény. |
 | **Részelőleg** | Ha az előleg az ellenértéknek csak egy része, az előlegszámla a ténylegesen beérkezett összegről szól — a belőle készülő **végszámlát** viszont `finalize: false`-szal (piszkozatként) hozza létre, és a webes szerkesztőben írja át az ügyleti tételeket a **teljes értékre** a véglegesítés előtt; az API-n a végszámla tételei nem írhatók át. |
@@ -1618,7 +1658,86 @@ POST /api/v1/advance-invoices
 | HTTP | Mikor |
 |---|---|
 | `403` | hiányzó `invoice:advance` scope |
-| `422` | hiányzó `lines` / `fulfillment_date`; tiltott mező a payloadban (`paid_on_issue`, `online_payment`, `proforma_id`, `advance_invoice_ids`); `CASH` fizetési mód; `mark_paid` `finalize` nélkül; Áfa tv. 169. § tartalmi hiba véglegesítéskor |
+| `422` | hiányzó `lines` / `fulfillment_date`; tiltott mező a payloadban (`paid_on_issue`, `online_payment`, `proforma_id`, `advance_invoice_ids`); `CASH` fizetési mód társas cégnél; `mark_paid` `finalize` nélkül; Áfa tv. 169. § tartalmi hiba véglegesítéskor |
+
+### 5.15 Más programban kiállított számla helyesbítése és sztornója, külső előlegszámla beszámítása
+
+A NAV-ból letöltött, más számlázóprogramban kiállított kimenő számlákhoz API-n keresztül is készíthető helyesbítő és sztornó számla. Ezek a **külső számlák** (`external-invoices`).
+
+**Feltételek és működés**
+
+- Csak éles kulccsal, éles környezetű cégnél használható. TESZT kulccsal a lista üres, az egyedi lekérés eredménye `404`.
+- Csak normál kategóriájú, forintban kiállított alapszámla módosítható.
+- A számlalánc (az alapszámla és az eddigi módosító okiratok) adatai a NAV-ból származnak (`queryInvoiceChainDigest`). A módosítási sorszámot és a tételsorszámok eltolását a rendszer a kiállításkor rögzíti.
+- A `POST /invoices/{id}/finalize` végpont külső alapszámlához tartozó piszkozat esetén kiállítás előtt újra lekéri a számlaláncot a NAV-ból. Ha a NAV nem érhető el, a válasz `422 external-chain`; a bizonylat nem kap sorszámot.
+
+  Ha a számlalánc a piszkozat létrehozása óta új okirattal bővült, a válasz `409 external-chain-changed`: a kiállítás leáll, a bizonylat nem kap sorszámot, és a számlalánc adatai frissülnek. Sztornó piszkozatnál a rendszer a tételeket is az új lánc szerint állítja össze.
+
+  Ellenőrizze a piszkozatot (helyesbítőnél a különbözetet is), majd hívja újra a véglegesítési végpontot. Ha a számlalánc adatai 15 percnél régebbiek, a kiállítás nem lehetséges (`409 modification-rule`, szabálykód: `EXT-02`).
+- Egy számlalánchoz legfeljebb 1000 módosító okirat tartozhat (`EXT-05`).
+- A másik számlázóprogram nem értesül az itt kiállított okiratról. Az okirat a NAV-ban az alapszámla láncához kapcsolódik, de a másik program nyilvántartásában nem jelenik meg.
+
+**Végpontok**
+
+| Végpont | Scope | Művelet |
+|---|---|---|
+| `GET /external-invoices` | `invoice:read` | Külső számlák listája; szűrők: `invoice_number`, `from`, `to` (kelt); legfeljebb 50 elem. |
+| `GET /external-invoices/{id}` | `invoice:read` | Egy külső számla lekérése a tételekkel (`lines`, `lines_available`), NAV-hívás nélkül. A tételek a kiválasztott okirathoz tartoznak, nem a számlalánc hatályos állapotát mutatják. Ha csak kivonatszintű adat érhető el, `lines = null`, `lines_available = false`. Más céghez tartozó számla vagy tesztkulcs esetén `404`. |
+| `POST /external-invoices/{id}/corrections` | `invoice:create` | Helyesbítő piszkozat létrehozása külső alapszámlához. |
+| `POST /external-invoices/{id}/storno` | `invoice:create` | Sztornó piszkozat létrehozása és kiállítása egy hívásban. |
+| `POST /external-invoices/final-drafts` | `invoice:create` | Végszámlapiszkozat létrehozása külső előlegszámlák beszámításával. |
+| `POST /invoices/{id}/corrections` | `invoice:create` | Helyesbítő piszkozat létrehozása az MTX Számlában kiállított számlához. |
+
+Ha az `{id}` módosító okirathoz tartozik, a rendszer a számlalánc alapszámlájára irányítja a műveletet.
+
+**Helyesbítő piszkozat** (`…/corrections`)
+
+A kérés mezői megegyeznek az MTX Számlában kiállított számlához tartozó helyesbítő piszkozat mezőivel. Kötelező az `external_reference` (idempotenciakulcs a helyesbítők saját névterében) és a `lines` (1–200, különbözetet tartalmazó tétel; a `quantity` előjeles, nem nulla).
+
+Elhagyható fejlécmezők: `modification_reason`, `expected_gross_total`, `fulfillment_date`, `payment_due_date`, `payment_method`, `exchange_rate`, `language`, `notes`, `payment_notes`.
+
+Külső alapszámla esetén megadható a `partner_id`, ha a vevő nem azonosítható a NAV-adatokból. MTX-ben kiállított alapszámlánál ez a mező tiltott; külső alapszámlánál az `original_line_id` tiltott.
+
+Válasz: `201` + `data` (+ `duplicate`, `draft_only`). Azonos referenciával és tartalommal megismételt kérés esetén `200`, `duplicate: true`.
+
+A kiállítás a `POST /invoices/{id}/finalize` végponton történik. Kliens-tesztmódú kulccsal a piszkozat létrehozható, de a finalize-végpont nem engedi a kiállítást.
+
+**Sztornó** (`…/storno`)
+
+Nincs kötelező mező; a `modification_reason` és a `partner_id` megadása opcionális. A sztornó számla az alapszámla és a számlalánc minden hatályos módosító okirata összes tételét ellentétes előjellel tartalmazza, így a számlalánc együttes értéke nulla lesz.
+
+Ha a lánc valamelyik módosító okirata tételmódosítást (MODIFY) tartalmaz, a sztornó automatikus elkészítése nem lehetséges (`EXT-07`).
+
+Válasz: `201` + a véglegesített okirat. Kliens-tesztmódú kulccsal `403 draft-only-mode`.
+
+**Végszámla külső előlegszámlák beszámításával** (`final-drafts`)
+
+Kötelező mező az `external_invoice_ids` (1–10 különböző azonosító); opcionális a `partner_id` és a `fulfillment_date`. Az előlegszámla minden tételének előlegtételként kell szerepelnie.
+
+Egy végszámlán csak azonos vevőnek, azonos pénznemben kiállított előlegszámlák számíthatók be. Az MTX-ben és más programban kiállított előlegszámlák nem használhatók együtt ugyanazon a végszámlán.
+
+Csak normál kategóriájú, forintos, tételmódosítás nélküli számlalánchoz tartozó külső előlegszámla számítható be. Sztornózott előlegszámla nem számítható be; helyesbített előlegszámla esetén a módosításokkal együtt számított összeg vonódik le.
+
+Az MTX Számlában ugyanaz az előlegszámla nem számítható be kétszer. A rendszer nem tiltja meg a másik programban már beszámított előleg újabb beszámítását. A válasz `warnings` tömbje figyelmeztet, ha a NAV-ból letöltött adatok között másik külső számla már hivatkozik az előlegszámlára.
+
+Válasz: `201` + `data`, `warnings`, `draft_only`.
+
+A piszkozat sikeres létrehozása nem jelenti a beszámítás végleges igazolását: a kiállításkor (`POST /invoices/{id}/finalize`) a rendszer a NAV-ból újra lekérdezi a beszámított előlegszámlák láncát. Ha az előlegszámlát közben sztornózták, vagy megváltozott a levonandó összeg, a kiállítás `422 external-chain` hibával leáll, a bizonylat nem kap sorszámot; ilyenkor hozza létre újra a végszámla piszkozatát.
+
+**Az Invoice új external_base mezője**
+
+Külső alapszámlához tartozó helyesbítő és sztornó számlán a mező objektumot tartalmaz: `invoice_number`, `issue_date`, `external_invoice_id`. Minden más bizonylaton értéke `null`.
+
+**Hibák**
+
+| HTTP | code | Ok |
+|---|---|---|
+| 422 | `external-chain` | A számlalánc nem kérhető le vagy nem használható, például mert a NAV nem érhető el, az alapszámlát még nem töltötték le, a környezet nem éles, a tétel nem vehető át, a számla nem előlegszámla, vagy eltér a vevő, illetve a pénznem. A `detail` mező lokalizált hibaüzenetet tartalmaz. Átmeneti NAV-hiba esetén próbálja újra később. |
+| 409 | `external-chain-changed` | A számlalánc a piszkozat létrehozása óta új okirattal bővült a NAV-ban. A kiállítás leállt, a bizonylat nem kapott sorszámot. A számlalánc adatai frissültek; sztornó piszkozatnál a tételek is. A piszkozat ellenőrzése után a véglegesítési végpont újra hívható. |
+| 409 | `modification-rule` | A módosítás nem felel meg a számlázási szabályoknak. Az `errors.rules` tartalmazza a tiltást okozó szabályok kódjait (például `EXT-02`: elavult számlaláncadatok; `EXT-05`: 1000 módosítás; `EXT-08`: az alapszámla előlegszámla; `EXT-11`: sztornózáskor a számlalánc előlegtételt tartalmaz; `EXT-09`: egy korábban kiállított okirat még nem szerepel a NAV-ból lekért láncban — ez az ismételt sztornóhívás válasza is). |
+| 404 | `not-found` | Más céghez vagy környezethez tartozó, illetve nem létező számla. |
+| 403 | `draft-only-mode` | Kliens-tesztmódú kulccsal hívták a sztornóvégpontot. |
+| 422 | `validation-failed` | Érvénytelen bemeneti adatok. |
 
 ---
 
@@ -1730,7 +1849,7 @@ változott — AI-ügynöknek ezért MCP-kulcsot adjon, ne REST-kulcsot.
 | Mező | Értékek |
 |---|---|
 | `payment_method` (számla, díjbekérő) | `TRANSFER`, `CARD`, `CASH`, `VOUCHER`, `OTHER` — `CASH` csak a kiállítás napjával egyező teljesítéssel és határidővel (5.1) |
-| `payment_method` (előlegszámla, 5.14) / `method` (kiegyenlítés, 5.4) | `TRANSFER`, `CARD`, `VOUCHER`, `OTHER` — `CASH` **tiltott** (`422`) |
+| `payment_method` (előlegszámla, 5.13–5.14; díjbekérő kiegyenlítése, 5.3) / `method` (kiegyenlítés, 5.4) | `TRANSFER`, `CARD`, `VOUCHER`, `OTHER`; `CASH` csak egyéni vállalkozónál és adószámos magánszemélynél (pénztárbizonylat nélkül rögzül) — társas cégnél **tiltott** (`422`) |
 | `payment_status` | `UNPAID`, `PARTIAL`, `PAID`, `OVERPAID` |
 | `nav.status` | `PENDING`, `PROCESSING`, `DONE`, `ABORTED`, `ERROR` |
 | `language` | `hu`, `hu-en` |
@@ -1934,6 +2053,9 @@ saját admin-felületen megjeleníteni.
 | 409 | `preview-stale` | a piszkozat a `preview_hash` óta megváltozott; számla nem jött létre, sorszám nem fogyott. A válasz `preview_hash` mezője a friss lenyomat — új előnézet után azzal véglegesíthető (4.2) |
 | 409 | `idempotency-conflict` | az `external_reference` már egy eltérő tartalmú bizonylathoz tartozik (csak bekapcsolt szigorú módban); `existing_invoice_id` a meglévő — **NEM retry** ugyanazzal a tartalommal: új bizonylathoz új referencia kell (4.2) |
 | 422 | `validation-failed`, `invalid-tax-number` | az `errors` mezőnkénti hibákat ad (pl. `payment_due_date`, `buyer.tax_number`) |
+| 422 | `external-chain` | Külső számla láncából nem készíthető okirat (5.15), például mert a NAV nem érhető el, az alapszámlát még nem töltötték le, a környezet nem éles, vagy a számla nem előlegszámla. A `detail` mező lokalizált hibaüzenetet tartalmaz. |
+| 409 | `modification-rule` | A módosító okirat elkészítését a szabálykönyv tiltja; a megsértett szabályok kódjait az `errors.rules` tartalmazza (5.15). |
+| 409 | `external-chain-changed` | Külső alapszámlához tartozó piszkozat kiállításakor a NAV-ban új okirattal bővült a számlalánc. A bizonylat nem kapott sorszámot; a piszkozat ellenőrzése után a véglegesítési végpont újra hívható (5.15). |
 | 422 | `expected-total-mismatch` | a várt bruttó (`expected_gross_total`) eltér a számolttól; a `computed` objektum a számolt összegeket adja, piszkozat nem jön létre (5.1) |
 | 429 | `rate-limited` | `Retry-After` szerint várakozás (IP-blokk is ezt adja) |
 | 409 | `taxpayer-not-configured` | a fiókban nincs NAV lekérdező-kulcs; NE próbálja újra, jelezze az üzemeltetőnek |

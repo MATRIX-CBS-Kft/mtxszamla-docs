@@ -1,4 +1,4 @@
-<!-- Generált fájl — forrás: mtxszamla.hu 0.32.1. Ne szerkessze kézzel. -->
+<!-- Generált fájl — forrás: mtxszamla.hu 0.40.0. Ne szerkessze kézzel. -->
 
 # Változásnapló / Changelog
 
@@ -11,6 +11,20 @@ The repository follows two independent versions: the **MCP tool schema**
 shipped each change is in brackets. The REST API major version is still `v1`.
 
 ## MCP tool-séma / MCP tool schema
+
+### 2.5.0 (0.37.0)
+
+- HU: három új eszköz (összesen 14): `list_external_invoices`, `get_external_invoice` és
+  `create_storno_invoice_draft`; a `create_correction_invoice_draft` két új, nem kötelező
+  bemeneti mezővel (`external_invoice_id`, `partner_id`) és egy új kimeneti mezővel
+  (`external_base`) bővült; új hibakód: `external-chain`. A meglévő mezők változatlanok,
+  új kötelező mező nincs; a sémaverzió a 0.37.1-ben lépett 2.5.0-ra, további sémaváltozás nélkül.
+- EN: three new tools (14 in total): `list_external_invoices`, `get_external_invoice`, and
+  `create_storno_invoice_draft`; `create_correction_invoice_draft` has two new optional
+  input fields (`external_invoice_id`, `partner_id`) and one new output field
+  (`external_base`); new error code: `external-chain`. Existing fields are unchanged,
+  and there are no new required fields; the schema version was bumped to 2.5.0 in 0.37.1,
+  with no further schema changes.
 
 ### 2.4.1 (0.32.1)
 

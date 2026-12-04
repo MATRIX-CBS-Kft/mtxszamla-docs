@@ -1,10 +1,10 @@
-<!-- Generált fájl — forrás: mtxszamla.hu 0.32.1. Ne szerkessze kézzel. -->
+<!-- Generált fájl — forrás: mtxszamla.hu 0.40.0. Ne szerkessze kézzel. -->
 
 # mtxszamla — MCP-integráció: számlázás AI-ügynökből
 
 > Ez a dokumentum az MTX Számla **MCP-szerverének** (Model Context Protocol)
 > használatát ismerteti. Az MCP-szerver a meglévő REST API szolgáltatásrétegét
-> csomagolja tizenegy eszközbe (tool), így AI-ügynök vagy MCP-képes fejlesztői
+> csomagolja tizennégy eszközbe (tool), így AI-ügynök vagy MCP-képes fejlesztői
 > eszköz (Claude Code, Codex, saját ügynök) is kiállíthat számlát — **ugyanazon a
 > NAV-köteles úton**, ugyanazokkal a jogszabályi garanciákkal, mint a webes
 > felület és a REST API. Új számlázási logika nincs: a sorszámozás, az Áfa tv.
@@ -17,9 +17,11 @@
 > részeket írja le, a többire hivatkozik.
 >
 > **Két, egymástól független verzió:** az **MCP tool-séma verziója**
-> (`mcp_version`, jelenleg `2.4.1`) minden válaszban és az `X-Mtx-Mcp-Version`
+> (`mcp_version`, jelenleg `2.5.0`) minden válaszban és az `X-Mtx-Mcp-Version`
 > fejlécben megjelenik; **ennek a dokumentumnak a kiadása** 2.6 (2026-11-30).
 > Tool-mező elvétele vagy új kötelező mező kizárólag új főverzióval történik.
+>
+> **2.5.0 (program: 0.37.0):** **Más programban kiállított számlák:** három új eszköz érhető el: `list_external_invoices`, `get_external_invoice` (egy külső számla adatai és tételei) és `create_storno_invoice_draft`. A `create_correction_invoice_draft` két új bemeneti mezővel (`external_invoice_id`, `partner_id`) és egy új kimeneti mezővel (`external_base`) bővült (4.6/C). Új hibakód: `external-chain`. A meglévő mezők változatlanok; a kliensben nincs szükség módosításra, az eszközlista frissítése ajánlott.
 >
 > **2.4.1 (program: 0.32.1):** a helyesbítő sora az alapszámla egy tételére hivatkozhat
 > (`original_line_id`, 4.6/A): az ÁFA-kulcs, az áralap és a tétel-hivatkozás az eredetiből
@@ -90,7 +92,7 @@ egy API-kulcsot kell megadnia.
 | Átvitel | Streamable HTTP, JSON-RPC 2.0, `POST /mcp` |
 | Hitelesítés | `Authorization: Bearer <API-kulcs>` — cég-kötött **MCP-kulcs** (az API-kapcsolatok oldal MCP fülén); REST-kulccsal `403 key-kind-mismatch` (0.14.0) |
 | Szerver neve | `MTX Számla` |
-| Eszközök | 11 tool (4. fejezet) |
+| Eszközök | 14 tool (4. fejezet) |
 | Erőforrások | 2 resource: `mtx://company/context`, `mtx://invoice/{id}/pdf` |
 | Nyelv | minden tool-leírás és hiba kétnyelvű: **angol az első, magyar a második sor**; a tool- és resource-cím egy sorban „magyar / angol” (2.1.0) |
 
@@ -157,6 +159,9 @@ az `invoice:send-email`. A scope-okat a kulcs kiadásakor lehet kijelölni
 | `create_partner` | Új partner / Create partner | ír, nem romboló | `partner:write` | kliens-tesztmódú (csak piszkozat) kulccsal is hívható |
 | `create_invoice_draft` | Számla-piszkozat / Invoice draft | ír, nem romboló, idempotens, open world (NAV adószám-ellenőrzés) | `invoice:create` | sorszám és NAV-adatszolgáltatás nélkül |
 | `create_correction_invoice_draft` | Helyesbítő piszkozat / Correction draft | ír, nem romboló, idempotens | `invoice:create` | sorszám és NAV-adatszolgáltatás nélkül; kliens-tesztmódú kulccsal is hívható |
+| `create_storno_invoice_draft` | Sztornó piszkozat / Storno draft | ír, nem romboló | `invoice:create` | Piszkozat MTX-ben kiállított vagy külső (`external_invoice_id`) számlához, sorszám és NAV-adatszolgáltatás nélkül; kliens-tesztmódú kulccsal is hívható. |
+| `list_external_invoices` | Külső számlák / External invoices | csak olvas | `invoice:read` | Más programban kiállított, NAV-ból letöltött kimenő számlák; csak éles kulccsal érhetők el. |
+| `get_external_invoice` | Külső számla / External invoice | csak olvas | `invoice:read` | Egy külső számla adatai és tételei (a helyesbítő különbözetének kiszámításához); csak éles kulccsal érhető el. |
 | `update_invoice_draft` | Piszkozat módosítása / Update draft | ír, nem romboló, idempotens | `invoice:create` | csak piszkozat; a korábbi `preview_hash` érvénytelen lesz |
 | `finalize_invoice` | Számla kiállítása / Finalize invoice | romboló (visszafordíthatatlan) | `invoice:create` | nem kliens-tesztmódú kulcs; `confirm` kapu |
 | `get_invoice` | Számla lekérése / Get invoice | csak olvas | `invoice:read` | csak olvas |
@@ -407,8 +412,7 @@ Kiállított számla nem módosítható; a változás helyesbítő számlával (
 hozza létre — ugyanazon az úton, mint a webes számlaszerkesztő, ugyanazzal a
 szabálykönyvvel.
 
-**Bemenet:** `invoice_id` (kötelező, a helyesbítendő véglegesített számla),
-`external_reference` (kötelező, idempotencia-kulcs; a helyesbítők saját névterében —
+**Bemenet:** `invoice_id` (a helyesbítendő, véglegesített MTX-számla azonosítója) vagy `external_invoice_id` (a más programban kiállított számla azonosítója, 4.6/C). A két mező közül pontosan egyet kell megadni. További mezők: `external_reference` (kötelező, idempotencia-kulcs; a helyesbítők saját névterében —
 egy azonos referenciájú normál piszkozattal nem ütközik), `lines` (kötelező, 1–200
 **különbözet-sor**, a `create_invoice_draft` sor-mezőivel), `modification_reason`
 (nem kötelező; üresen a kiállításkor töltődik ki), `expected_gross_total` (nem
@@ -466,6 +470,56 @@ piszkozatból nem lesz éles számla.
 **Helyesbítő vagy sztornó?** Ha a számla egészében érvénytelen, a sztornó a megfelelő
 bizonylat; ne készítsen minden sort kioltó helyesbítőt.
 
+### 4.6/C Más programban kiállított számlák helyesbítése és sztornózása: `list_external_invoices`, `get_external_invoice`, `external_invoice_id`, `create_storno_invoice_draft`
+
+A NAV-ból letöltött, más számlázóprogramban kiállított kimenő számlákhoz MCP-n keresztül is készíthető helyesbítő és sztornó számla.
+
+**Feltételek és működés**
+
+- Csak éles kulccsal, éles környezetű cégnél használható. TESZT kulccsal a lista üres, hivatkozott számla esetén a hibakód `not-found`.
+- Csak normál kategóriájú, forintban kiállított alapszámla módosítható.
+- A számlalánc adatai a NAV-ból származnak (`queryInvoiceChainDigest`). A `finalize_invoice` a kiállítás előtt frissíti őket. NAV-hiba esetén a hibakód `external-chain`, a bizonylat nem kap sorszámot. Ha a számlalánc adatai 15 percnél régebbiek, a kiállítás nem lehetséges (`modification-rule`, szabálykód: `EXT-02`).
+- Egy számlalánchoz legfeljebb 1000 módosító okirat tartozhat (`EXT-05`).
+- A másik számlázóprogram nem értesül az MTX Számlában kiállított okiratról.
+
+**`list_external_invoices`** (scope: `invoice:read`; csak olvasás)
+
+A cég más programban kiállított, NAV-ból letöltött kimenő számláinak listája. Opcionális bemenetek: `invoice_number`, `from`, `to` (kelt, ÉÉÉÉ-HH-NN).
+
+Kimenet: `external_invoices` (legfeljebb 50 elem: `id`, `invoice_number`, `operation`, `original_invoice_number`, `modification_index`, `issue_date`, `fulfillment_date`, `category`, `currency`, `customer_name`, `customer_tax_number`, `gross_total`) és `count`. Az `id` értékét `external_invoice_id` néven adja meg a külső számlát használó eszközöknek.
+
+**`get_external_invoice`** (scope: `invoice:read`; csak olvasás)
+
+Egy külső számla adatait és tételeit adja vissza, amelyek alapján kiszámítható a helyesbítő számlán szereplő különbözet. Bemenet: `external_invoice_id` (kötelező).
+
+Kimenet: `external_invoice` — a REST `GET /external-invoices/{id}` válaszával azonos szerkezet (lásd az API-dokumentáció 5.15 szakaszát): `id`, `invoice_number`, `operation`, `original_invoice_number`, `modification_index`, `issue_date`, `fulfillment_date`, `category`, `currency`, `customer` (`name`, `tax_number` — a listától eltérően objektumban), `net_total`, `gross_total`, valamint `lines_available` és `lines` (`line_number`, `description`, `quantity`, `unit`, `net_unit_price`, `net_amount`, `vat_amount`, `gross_amount`, `vat_rate`, `advance_indicator`, `line_operation`).
+
+A tételek a kiválasztott okirathoz tartoznak, nem a számlalánc hatályos állapotát mutatják. A lánc további tagjait a `list_external_invoices` segítségével keresse meg (`original_invoice_number`), majd kérje le őket egyenként.
+
+Ha csak kivonatszintű adat érhető el, `lines = null`, `lines_available = false`. Az eszköz nem végez NAV-hívást; más céghez tartozó számla vagy tesztkulcs esetén `not-found` hibakódot ad.
+
+**`create_correction_invoice_draft` külső alapszámlához**
+
+Az `invoice_id` helyett az `external_invoice_id` mezőt adja meg. Megadható a `partner_id`, ha a NAV-adatokból nem azonosítható a vevő; az `original_line_id` tiltott, mert az MTX Számlában kiállított számlák tételeire hivatkozik.
+
+A kimenet az `external_base` objektumot tartalmazza (`invoice_number`, `issue_date`, `external_invoice_id`); az `original_invoice_id` értéke ilyenkor `null`. A tételek mezőit, az idempotenciát és a kiállítás menetét a 4.6/A szakasz ismerteti.
+
+**`create_storno_invoice_draft`** (scope: `invoice:create`; kliens-tesztmódú kulccsal is hívható)
+
+Sztornó számla piszkozatát készíti el. Bemenet: `invoice_id` vagy `external_invoice_id` (pontosan egy kötelező), opcionális `partner_id` (csak külső alapszámlánál).
+
+Külső alapszámla esetén a sztornó számla az alapszámla és a lánc minden hatályos módosító okirata összes tételét ellentétes előjellel tartalmazza. Ha a lánc tételmódosítást (MODIFY) tartalmaz, a sztornó automatikusan nem készíthető el.
+
+Kimenet: a piszkozat összesítője, valamint `original_invoice_number`, `external_base`, `draft_only`, `warnings`.
+
+Az eszköz nem állít ki számlát. A kiállítás a `finalize_invoice` eszközzel, előnézet után, a felhasználó kifejezett jóváhagyásával történik (`confirm`).
+
+**Hibák:**
+
+- `external-chain` — a számlalánc nem kérhető le vagy nem használható (például a NAV nem érhető el, az alapszámlát még nem töltötték le, vagy a környezet nem éles). Ez a hibakód jelenik meg a `finalize_invoice` hívásakor akkor is, ha a számlalánc a piszkozat létrehozása óta új okirattal bővült. Utóbbi esetben a kiállítás leáll, a bizonylat nem kap sorszámot, a számlalánc adatai frissülnek; sztornó piszkozatnál a tételek is. Ellenőrizze a piszkozatot, majd kérjen új előnézetet és jóváhagyást; ezt követően próbálja újra a kiállítást.
+- `modification-rule` — a módosítás nem felel meg a számlázási szabályoknak (`errors.rules`; például `EXT-08`: az alapszámla előlegszámla; `EXT-11`: sztornózáskor a számlalánc előlegtételt tartalmaz; `EXT-09`: egy korábban kiállított okirat még nem szerepel a NAV-ból lekért láncban).
+- `not-found` — más céghez tartozó számla vagy nem éles környezet.
+
 ### 4.6/B `update_invoice_draft` — piszkozat módosítása (0.32.0)
 
 Egy **piszkozat** (normál vagy helyesbítő) fejlécének és/vagy tételeinek módosítása, a
@@ -480,7 +534,7 @@ Csak a megadott mezők változnak.
 
 **Nem módosítható:** kiállított számla (`conflict` — javítása helyesbítővel vagy sztornóval),
 a kelt, a pénznem és a vevő. Idegen cég, más üzemmód vagy más kapcsolat piszkozata
-`not-found`. Helyesbítő piszkozaton a szabálykönyv a mentéskor fut (`modification-rule`).
+`not-found`. Helyesbítő piszkozaton a szabálykönyv a mentéskor fut (`modification-rule`). A sztornó számla tételeit, a NAV-ból átvett összegű tételeket és a külső előleget levonó tételeket a teljes tétellista küldésekor változatlanul kell visszaküldeni; módosításuk vagy törlésük esetén a rendszer hibát ad.
 
 **Előnézet:** a tartalom változásával a korábbi előnézet `preview_hash`-e érvénytelen; a
 `finalize_invoice` ilyenkor `preview-stale` hibát ad. Módosítás után kérjen új előnézetet,
@@ -588,7 +642,7 @@ végén azzal a kéréssel, hogy a modell a felhasználó nyelvén válaszoljon;
 | `issue_invoice` | `buyer` (kötelező), `items`, `payment_method` | a 9. fejezet munkamenete: `get_context` → vevő → piszkozat → előnézet (`confirm=false`) → kiállítás csak kifejezett jóváhagyás után |
 | `monthly_invoice_list` | `month` (`ÉÉÉÉ-HH`, alapból az aktuális hónap) | a hónap számlái lapozva, összesítve pénznemenként, NAV- és fizetési állapot szerint; csak olvas |
 | `resend_invoice` | `invoice_number` (kötelező) | `get_invoice` → `send_invoice_email` előnézet → küldés külön jóváhagyás után; TESZT módban nem küld |
-| `correct_invoice` | `invoice_number` (kötelező) | `get_invoice` → a különbözet egyeztetése → `create_correction_invoice_draft` (meglévő tételnél és végszámla előleg-levonás sorainál `original_line_id`-vel) → előnézet → kiállítás csak kifejezett jóváhagyás után; teljes visszavonásnál a sztornót javasolja |
+| `correct_invoice` | `invoice_number` (kötelező) | `get_invoice` → ha nincs találat: `list_external_invoices` → a módosítás egyeztetése → helyesbítés: `create_correction_invoice_draft` (csak a különbözet; MTX-számla meglévő tételeinél, az előleglevonási sorokat is beleértve, `original_line_id`-vel; külső számlánál `external_invoice_id`-vel, `original_line_id` nélkül), teljes visszavonás: `create_storno_invoice_draft` → előnézet → kiállítás (`finalize_invoice`) csak kifejezett jóváhagyás után |
 
 Az argumentum értéke idézett adatként, egy sorban, legfeljebb 500 karakterig
 kerül a szövegbe. Hiányzó kötelező vagy hibás alakú argumentumra a válasz
@@ -792,6 +846,7 @@ A validáció egy körben az **összes** hibás mezőt jelzi.
 | `preview-stale` | a piszkozat az előnézet óta megváltozott; számla nem jött létre — a hiba a friss `preview`-t és `preview_hash`-t adja |
 | `idempotency-conflict` | az `external_reference` már egy eltérő tartalmú bizonylathoz tartozik (szigorú ismétlésvédelem); `existing_invoice_id` a meglévő |
 | `modification-rule` | módosítási szabály sérül (az `errors.rules` a szabálykódokat adja) |
+| `external-chain` | Külső számla láncából nem készíthető okirat (4.6/C), például mert a NAV nem érhető el, az alapszámlát még nem töltötték le, a környezet nem éles, vagy a tétel nem vehető át. A `message_hu` és `message_en` lokalizált hibaüzeneteket tartalmaz; átmeneti NAV-hiba esetén próbálja újra később. |
 | `rate-limited` | az e-mail-küldés óránkénti korlátja betelt (`retry_after_seconds`) |
 | `issuance-limit-exceeded` | a kapcsolat kiállítási korlátja betelt (7.1); `retry_after_seconds` |
 | `invoice-amount-out-of-range` | a bruttó összeg kívül esik a kapcsolat sávján (7.1) |
@@ -1111,8 +1166,6 @@ Skill-minta a Marveen-ügynökökhöz: `docs/api/marveen-skill/mtxszamla-szamlaz
 Az MCP v1 szándékosan szűk, a számlázás gerincére szorítkozik. **Nincs**:
 
 - díjbekérő-, előlegszámla- és beszámításos végszámla-tool;
-- sztornó- és helyesbítő számla tool (kiállított számla javítása a webes
-  felületen lehetséges, a sztornó a REST API-n is);
 - utólagos fizetés- vagy kiegyenlítés-rögzítés tool (a kiállításkor már
   kifizetett számlára a `paid_on_issue` opció használható, 4.5);
 - online fizetési link, e-mail-sablon választás;

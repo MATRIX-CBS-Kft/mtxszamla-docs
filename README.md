@@ -1,4 +1,4 @@
-<!-- Generált fájl — forrás: mtxszamla.hu 0.32.1. Ne szerkessze kézzel. -->
+<!-- Generált fájl — forrás: mtxszamla.hu 0.40.0. Ne szerkessze kézzel. -->
 
 # MTX Számla — fejlesztői dokumentáció
 
@@ -65,10 +65,13 @@ OpenAPI: [api/openapi.yaml](api/openapi.yaml) (a futó rendszerből is:
 | `create_partner` | új partner felvétele |
 | `create_invoice_draft` | számla-piszkozat (idempotens `external_reference`-szel) |
 | `create_correction_invoice_draft` | helyesbítő számla piszkozata kiállított számlához, különbözet-sorokkal |
+| `create_storno_invoice_draft` | sztornó számla piszkozata kiállított vagy más programban kiállított számlához |
 | `update_invoice_draft` | piszkozat fejlécének és tételeinek módosítása (kiállított számla nem módosítható) |
 | `finalize_invoice` | kiállítás: előnézet, majd jóváhagyás után sorszám és NAV-adatszolgáltatás |
 | `get_invoice` | egy számla teljes adata |
 | `list_invoices` | számlák listája, lapozva |
+| `list_external_invoices` | más programban kiállított, a NAV-ból letöltött kimenő számlák listája |
+| `get_external_invoice` | egy külső számla adatai és tételei (a helyesbítő különbözetének kiszámításához) |
 | `send_invoice_email` | számla küldése e-mailben, előnézet és jóváhagyás után |
 
 | Prompt | Mit csinál |

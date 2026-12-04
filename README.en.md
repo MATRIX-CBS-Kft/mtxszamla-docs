@@ -1,4 +1,4 @@
-<!-- Generált fájl — forrás: mtxszamla.hu 0.32.1. Ne szerkessze kézzel. -->
+<!-- Generált fájl — forrás: mtxszamla.hu 0.40.0. Ne szerkessze kézzel. -->
 
 # MTX Számla — developer documentation
 
@@ -68,10 +68,13 @@ The full API description is currently available in Hungarian:
 | `create_partner` | add a new partner |
 | `create_invoice_draft` | invoice draft (idempotent with `external_reference`) |
 | `create_correction_invoice_draft` | correction invoice draft for an issued invoice, with difference lines |
+| `create_storno_invoice_draft` | storno invoice draft for an issued invoice or one issued by another program |
 | `update_invoice_draft` | change the header and lines of a draft (an issued invoice cannot be changed) |
 | `finalize_invoice` | issuing: preview, then after approval invoice number and NAV data report |
 | `get_invoice` | full data of one invoice |
 | `list_invoices` | paginated invoice list |
+| `list_external_invoices` | outbound invoices issued by another program, downloaded from NAV |
+| `get_external_invoice` | external invoice details and lines (to calculate the correction difference) |
 | `send_invoice_email` | email an invoice, after a preview and approval |
 
 | Prompt | What it does |

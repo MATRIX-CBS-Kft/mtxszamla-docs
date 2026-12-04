@@ -1,4 +1,4 @@
-# Generált fájl — forrás: mtxszamla.hu 0.32.1. Ne szerkessze kézzel.
+# Generált fájl — forrás: mtxszamla.hu 0.40.0. Ne szerkessze kézzel.
 
 # mtxszamla — Külső REST API v1 (PLAN.md 11.)
 # Kézzel karbantartott OpenAPI 3.1 specifikáció.
@@ -8,7 +8,7 @@ openapi: 3.1.0
 
 info:
   title: mtxszamla External API
-  version: 0.32.1
+  version: 0.40.0
   description: |
     NAV-kompatibilis számlázó API külső rendszereknek (webáruház, foglalási
     rendszer, saját ügyviteli szoftver).
@@ -214,6 +214,8 @@ tags:
     description: Kapcsolat-önellenőrzés (ping) — a kulcs cége, módja, scope-jai
   - name: Invoices
     description: Számla létrehozása, véglegesítése, lekérdezése, sztornója, PDF
+  - name: External invoices
+    description: Más programban kiállított számlák helyesbítése és sztornója, külső előlegszámlák beszámítása
   - name: Payments
     description: Kiegyenlítés rögzítése (idempotens)
   - name: Proformas
@@ -342,6 +344,28 @@ paths:
                           reserve_only: { type: boolean }
                           starts_on: { type: string, format: date }
                           ends_on: { type: string, format: date }
+                      period_source:
+                        type: [string, 'null']
+                        enum: [trial, payment, manual_extension, coupon, null]
+                        description: Az aktuális (ma futó) előfizetési időszak forrása; mentes cégnél vagy ha ma nincs futó időszak, `null`. (0.33.1)
+                      period_ends_on:
+                        type: [string, 'null']
+                        format: date
+                        description: Az aktuális időszak utolsó napja; mentes cégnél vagy időszak nélkül `null`. (0.33.1)
+                      write_locked_after:
+                        type: [string, 'null']
+                        format: date
+                        description: Az a nap, amely után a cég fizetés nélkül zárolódik (próbaidő vagy időszak vége + türelmi idő); csak `trial` és `active` állapotban, egyébként `null`. Próbaidőben csak érvényes NAV technikai felhasználó rögzítése után van értéke; addig `null`, mert ilyenkor nincs zárolás. (0.33.1; 0.38.0)
+                  payments:
+                    type: object
+                    description: Fizetési képességek a cégnél. (0.33.1)
+                    properties:
+                      cash_settlement:
+                        type: boolean
+                        description: >-
+                          `true`, ha a cégnél készpénzes kiegyenlítés az API-n rögzíthető
+                          (egyéni vállalkozó, adószámos magánszemély — pénztárbizonylat nélkül);
+                          különben `false`.
                   api_version:
                     type: string
                     example: v1
@@ -600,7 +624,11 @@ paths:
             `conflict` — már véglegesített bizonylat; `draft-only-artifact` —
             kliens-tesztmódban készült piszkozat; `preview-stale` — a piszkozat
             a megadott `preview_hash` óta megváltozott, számla nem jött létre
-            (a `preview_hash` mező a friss lenyomat).
+            (a `preview_hash` mező a friss lenyomat); `external-chain-changed` —
+            külső alapszámlához tartozó piszkozat esetén a NAV-ban új okirattal
+            bővült a számlalánc. A kiállítás leállt, a bizonylat nem kapott
+            sorszámot, a számlalánc adatai frissültek; sztornó piszkozatnál
+            a tételek is. Ellenőrizze a piszkozatot, majd hívja újra a végpontot.
           content:
             application/problem+json:
               schema:
@@ -672,6 +700,236 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
 
+  /invoices/{id}/corrections:
+    post:
+      tags: [Invoices]
+      operationId: createInvoiceCorrectionDraft
+      summary: Helyesbítő piszkozat létrehozása MTX-ben kiállított számlához
+      description: |
+        Scope — `invoice:create`. A véglegesített számlához helyesbítő piszkozatot készít a megadott, különbözetet tartalmazó tételekkel. A mennyiség előjeles, nem lehet nulla; csökkentésnél negatív. A vevő az eredeti számláról öröklődik (`partner_id` itt tiltott).
+
+        A kiállítás a `POST /invoices/{id}/finalize` végponton történik. A helyesbítő okirat szabályait a rendszer a piszkozat létrehozásakor, mentésekor és kiállításakor is ellenőrzi.
+
+        Idempotens: az `external_reference` egyedi a helyesbítők saját névterében. Azonos referenciával és tartalommal megismételt kérés esetén a válasz 200 + `duplicate: true`.
+
+        Kliens-tesztmódú kulccsal is létrehozható a piszkozat, de a finalize-végpont nem engedi a kiállítást (`draft-only-mode`).
+      parameters:
+        - $ref: '#/components/parameters/InvoiceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CorrectionDraftInput' }
+      responses:
+        '201':
+          description: Új helyesbítő piszkozat
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvoiceCreateResponse' }
+        '200':
+          description: 'Korábban létrehozott piszkozat ismételt visszaadása (`duplicate: true`)'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvoiceCreateResponse' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/ModificationRule' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /external-invoices:
+    get:
+      tags: [External invoices]
+      operationId: listExternalInvoices
+      summary: Más programban kiállított külső kimenő számlák listája
+      description: |
+        Scope — `invoice:read`. A cég más programban kiállított, NAV-ból letöltött kimenő számláit (alapszámlákat és módosító okiratokat) listázza. A számlák csak éles kulccsal érhetők el; TESZT kulccsal a lista üres.
+
+        Legfeljebb 50 elemet ad vissza, a kelt szerint csökkenő sorrendben. Az `id` a külső számlák helyesbítésére, sztornózására és a külső előlegszámlák beszámítására szolgáló végpontok számlaazonosítója.
+      parameters:
+        - name: invoice_number
+          in: query
+          description: Számlaszám (pontos egyezés)
+          schema: { type: string, maxLength: 50 }
+        - name: from
+          in: query
+          description: Kiállítási időszak kezdete (`Y-m-d`)
+          schema: { type: string, format: date }
+        - name: to
+          in: query
+          description: Kiállítási időszak vége (`Y-m-d`)
+          schema: { type: string, format: date }
+      responses:
+        '200':
+          description: Külső kimenő számlák
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/ExternalInvoice' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /external-invoices/{id}:
+    get:
+      tags: [External invoices]
+      operationId: getExternalInvoice
+      summary: Külső kimenő számla lekérése
+      description: Scope — `invoice:read`. Más céghez vagy tesztkörnyezethez tartozó számla esetén 404.
+      parameters:
+        - $ref: '#/components/parameters/ExternalInvoiceId'
+      responses:
+        '200':
+          description: A külső számla
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/ExternalInvoice' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /external-invoices/{id}/corrections:
+    post:
+      tags: [External invoices]
+      operationId: createExternalInvoiceCorrectionDraft
+      summary: Helyesbítő piszkozat létrehozása más programban kiállított számlához
+      description: |
+        Scope — `invoice:create`. A külső alapszámlához helyesbítő piszkozatot készít a megadott, különbözetet tartalmazó tételekkel. Ha az `id` módosító okirathoz tartozik, a rendszer a számlalánc alapszámlájára irányítja a műveletet.
+
+        A számlalánc adatai a NAV-ból származnak (`queryInvoiceChainDigest`). A módosítási sorszámot és a tételsorszámok eltolását a rendszer a kiállításkor rögzíti.
+
+        A kiállítás a `POST /invoices/{id}/finalize` végponton történik, amely előtte frissíti a számlalánc adatait a NAV-ból. NAV-hiba esetén a válasz `422 external-chain`; a bizonylat nem kap sorszámot.
+
+        Ha a számlalánc a piszkozat létrehozása óta új okirattal bővült, a válasz `409 external-chain-changed`: a bizonylat nem kap sorszámot, a számlalánc adatai frissülnek, a helyesbítő tételei változatlanok maradnak. Ellenőrizze a különbözetet, majd hívja újra a véglegesítési végpontot.
+
+        Ha a számlalánc adatai 15 percnél régebbiek, a kiállítás nem lehetséges (`409 modification-rule`, EXT-02).
+
+        Feltételek: éles kulcs, éles környezetű cég, normál kategóriájú, forintban kiállított alapszámla; legfeljebb 1000 módosítás. A másik számlázóprogram nem értesül az itt kiállított okiratról.
+
+        A kérés mezői megegyeznek az MTX-ben kiállított számlához tartozó helyesbítő piszkozat mezőivel, de az `original_line_id` itt tiltott, mert MTX-ben kiállított számla tételére hivatkozik. A `partner_id` opcionális, ha a vevő a NAV-adatokból nem azonosítható. Az `external_reference` biztosítja az idempotenciát.
+      parameters:
+        - $ref: '#/components/parameters/ExternalInvoiceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CorrectionDraftInput' }
+      responses:
+        '201':
+          description: 'Új helyesbítő piszkozat (`data.external_base` kitöltve)'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvoiceCreateResponse' }
+        '200':
+          description: 'Korábban létrehozott piszkozat ismételt visszaadása (`duplicate: true`)'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvoiceCreateResponse' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/ModificationRule' }
+        '422':
+          description: 'Érvénytelen bemeneti adatok (`validation-failed`), vagy a számlalánc nem kérhető le, illetve nem használható (`external-chain`), például mert a NAV nem érhető el, az alapszámlát még nem töltötték le vagy a környezet nem éles.'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /external-invoices/{id}/storno:
+    post:
+      tags: [External invoices]
+      operationId: stornoExternalInvoice
+      summary: Más programban kiállított számla sztornózása
+      description: |
+        Scope — `invoice:create`. Az MTX-ben kiállított számla sztornózására szolgáló végponthoz hasonlóan egyetlen hívással létrehozza, majd véglegesíti a sztornó piszkozatát. A NAV STORNO adatszolgáltatás automatikusan elindul.
+
+        A sztornó számla az alapszámla és a lánc minden hatályos módosító okirata összes tételét ellentétes előjellel tartalmazza a NAV-adatok alapján. Ha a lánc tételmódosítást (MODIFY) tartalmaz, a sztornó automatikus elkészítése nem lehetséges.
+
+        A rendszer a híváskor újra lekéri a számlaláncot a NAV-ból. Ha az `id` módosító okirathoz tartozik, a műveletet az alapszámlára irányítja.
+
+        Feltételek: éles kulcs, éles környezetű cég, normál kategóriájú, forintban kiállított alapszámla; legfeljebb 1000 módosítás. Kliens-tesztmódú (draft-only) kulccsal a válasz 403 (`draft-only-mode`); nem éles kulccsal a számla nem érhető el (404). A másik számlázóprogram nem értesül a sztornózásról.
+      parameters:
+        - $ref: '#/components/parameters/ExternalInvoiceId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ExternalStornoInput' }
+      responses:
+        '201':
+          description: 'A véglegesített sztornó számla (`data.external_base` kitöltve)'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Invoice' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/ModificationRule' }
+        '422':
+          description: 'Érvénytelen bemeneti adatok (`validation-failed`), vagy a számlalánc nem kérhető le, illetve nem használható (`external-chain`).'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /external-invoices/final-drafts:
+    post:
+      tags: [External invoices]
+      operationId: createFinalDraftFromExternalAdvances
+      summary: Végszámlapiszkozat külső előlegszámlák beszámításával
+      description: |
+        Scope — `invoice:create`. Más programban kiállított előlegszámlák beszámításával végszámlapiszkozatot készít. Az előlegszámlák minden tételének előlegtételként kell szerepelnie.
+
+        Csak piszkozat készül, a kiállítás a `POST /invoices/{id}/finalize` végponton történik. Az ügylet tételeiként az előlegszámlák tételei szerepelnek, a levonásra szolgáló tételek pedig ellentétes előjellel, a NAV előlegadataival.
+
+        A kiállításkor (finalize) a rendszer a beszámított előlegszámlák NAV-láncát újra lekérdezi;
+        ha az előleget közben sztornózták vagy a levonandó összege megváltozott, a kiállítás 422
+        external-chain hibával leáll (sorszám nem fogy), és a piszkozatot újra kell létrehozni.
+
+        A számlalánc adatai a NAV-ból származnak. Sztornózott előlegszámla nem számítható be; helyesbített előlegszámlánál a módosításokkal együtt számított összeg vonódik le.
+
+        Egy végszámlán csak azonos vevőnek, azonos pénznemben kiállított előlegszámlák számíthatók be; MTX-ben és más programban kiállított előlegszámlák nem használhatók együtt. A másik programban már beszámított előleg újabb beszámítását a rendszer nem tiltja meg: a válasz `warnings` mezője figyelmeztet, ha a NAV-ból letöltött adatok között másik külső számla már hivatkozik az előlegszámlára.
+
+        Kliens-tesztmódú kulccsal is létrehozható a piszkozat (`draft_only: true`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ExternalFinalDraftInput' }
+      responses:
+        '201':
+          description: A végszámlapiszkozat
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Invoice' }
+                  warnings:
+                    type: array
+                    items:
+                      type: string
+                      description: 'Lokalizált figyelmeztetés (például a másik programban már készülhetett végszámla).'
+                  draft_only: { type: boolean }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422':
+          description: 'Érvénytelen bemeneti adatok (`validation-failed`), vagy az előleg nem számítható be (`external-chain`), mert a számlát sztornózták, nem előlegszámla, vagy eltér a vevő, illetve a pénznem.'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
   /invoices/{id}/payments:
     post:
       tags: [Payments]
@@ -685,8 +943,9 @@ paths:
         Az `external_reference` (pl. Barion tranzakció-azonosító)
         **idempotencia-kulcs**: azonos referenciájú ismételt hívás nem
         duplikál — a már rögzített kiegyenlítés tér vissza 200-zal
-        (`meta.duplicate=true`). Készpénzes mód az API-n nem támogatott
-        (pénztárbizonylat-pár kell — webes felület).
+        (`meta.duplicate=true`). Készpénzes mód csak egyéni vállalkozó és
+        adószámos magánszemély cégnél (0.33.0 óta, pénztárbizonylat nélkül); társas
+        cégnél nem támogatott (pénztárbizonylat-pár kell — webes felület).
         **Egyéni vállalkozó és adószámos magánszemély cégnél, bekapcsolt
         fizetés-eseménysor mellett (0.30.0)** a rögzítés a webes felülettel
         azonos szabálykészleten megy: túlfizetés
@@ -713,8 +972,8 @@ paths:
                   description: Decimális összeg stringként (pl. "12700.00")
                 method:
                   type: string
-                  enum: [TRANSFER, CARD, VOUCHER, OTHER]
-                  description: CASH az API-n tiltott
+                  enum: [TRANSFER, CARD, CASH, VOUCHER, OTHER]
+                  description: CASH csak egyéni vállalkozó és adószámos magánszemély cégnél (pénztárbizonylat nélkül rögzül); társas cégnél 422
                 currency:
                   type: string
                   description: Alapértelmezés a számla devizája (egyeznie kell vele)
@@ -860,7 +1119,8 @@ paths:
         — csak `live` effektív módban hatásos — a hívás 403-at ad
         (`code: draft-only-mode`). Az `external_reference`
         idempotencia-kulcs (ismételt PATCH nem duplikál → `200` +
-        `meta.duplicate=true`). **Készpénz (`CASH`) az API-n tiltott**
+        `meta.duplicate=true`). **Készpénz (`CASH`) csak egyéni vállalkozó és
+        adószámos magánszemély cégnél** (0.33.0 óta); társas cégnél tiltott
         (pénztárbizonylat-pár kell). Túlfizetésnél `meta.overpaid=true`, de a
         rögzítés nem tiltott.
         **Egyéni vállalkozó és adószámos magánszemély cégnél, bekapcsolt
@@ -886,8 +1146,8 @@ paths:
                 payment_received_at: { type: string, format: date }
                 payment_method:
                   type: string
-                  enum: [TRANSFER, CARD, VOUCHER, OTHER]
-                  description: CASH az API-n tiltott
+                  enum: [TRANSFER, CARD, CASH, VOUCHER, OTHER]
+                  description: CASH csak egyéni vállalkozó és adószámos magánszemély cégnél (pénztárbizonylat nélkül rögzül); társas cégnél 422
                 amount:
                   type: string
                   description: Decimális összeg stringként (pl. "12700.00")
@@ -1014,12 +1274,14 @@ paths:
                     Kiegyenlítettre jelölés a kiállítással egy menetben. Ettől
                     lesz kitöltve a `paid_at`, amit a NAV `advancePaymentDate`
                     elsődleges forrásként használ. Csak `finalize: true` mellett.
-                    Bekapcsolt fizetés-eseménysorú egyéni vállalkozó és
-                    adószámos magánszemély cégnél nem kérhető (`422`, `errors.mark_paid`, 0.30.0): ott a fizetést a
-                    kiállítás után a `POST /invoices/{id}/payments` rögzíti.
+                    Minden cégformán kérhető (0.33.0 óta); bekapcsolt
+                    fizetés-eseménysorú egyéni vállalkozó és adószámos
+                    magánszemély cégnél a felülettel azonos szabálykészleten
+                    rögzül — ha ott elutasul, az előlegszámla sem véglegesül.
                 payment_method:
                   type: string
-                  enum: [TRANSFER, CARD, VOUCHER, OTHER]
+                  enum: [TRANSFER, CARD, CASH, VOUCHER, OTHER]
+                  description: CASH csak egyéni vállalkozó és adószámos magánszemély cégnél (pénztárbizonylat nélkül rögzül); társas cégnél 422
               example:
                 external_reference: 'SHOP-ADV-4512-1'
                 fulfillment_date: '2026-07-20'
@@ -1565,6 +1827,12 @@ components:
       required: true
       schema: { type: integer }
       description: A bizonylat azonosítója (a token cégén belül)
+    ExternalInvoiceId:
+      name: id
+      in: path
+      required: true
+      schema: { type: integer }
+      description: A más programban kiállított külső számla azonosítója (a GET /external-invoices válaszának id mezője).
 
   responses:
     Unauthenticated:
@@ -1601,6 +1869,25 @@ components:
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
+    ModificationRule:
+      description: >-
+        A módosító okirat elkészítését a szabálykönyv tiltja (code: modification-rule).
+        Az errors.rules a megsértett szabályok kódjait tartalmazza (például EXT-02:
+        a számlalánc adatai 15 percnél régebbiek; EXT-05: a számlalánc elérte az 1000
+        módosítást).
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  errors:
+                    type: object
+                    properties:
+                      rules:
+                        type: array
+                        items: { type: string }
     ValidationError:
       description: >-
         Kérés-validációs vagy Áfa tv. 169. § tartalmi hiba; véglegesítéskor
@@ -1845,11 +2132,26 @@ components:
             „A számla fizetve” opció: FIZETVE-sáv a számlaképen a számla
             nyelvén + véglegesítéskor automatikus kiegyenlítés (kelte a
             kiállítás napja, módja a számla fizetési módja, forrás AUTO).
+            Készpénzes számlán társas cégnél nem rögzül automatikusan (a
+            pénztári nyugtázás zárja), egyéni vállalkozó és adószámos
+            magánszemély cégnél igen (0.33.0 óta).
             Díjbekérőre nem rögzít kiegyenlítést.
         finalize:
           type: boolean
           default: false
           description: true = azonnali véglegesítés (sorszám + NAV)
+        draft_purpose:
+          type: string
+          nullable: true
+          enum: [preview]
+          description: |
+            A piszkozat célja (0.35.0, opcionális). `preview` = integrátori
+            előnézet: ha 30 napon belül nem véglegesítik
+            (`POST /invoices/{id}/finalize`), a rendszer törli. Csak
+            `finalize: false` mellett adható (`finalize: true` mellett 422).
+            Jelölés nélkül a piszkozat nem törlődik automatikusan. A mező a
+            kérés-ujjlenyomat része: ugyanazzal az `external_reference`-szel
+            más `draft_purpose`-szal küldött kérés eltérő tartalomnak számít.
         send_email:
           type: boolean
           default: false
@@ -1982,7 +2284,8 @@ components:
         követi (vevő: `partner_id` VAGY inline `buyer`, az alak azonos), DE a
         `lines` és a `fulfillment_date` KÖTELEZŐ, és TILTOTT (422):
         `paid_on_issue`, `online_payment`, `proforma_id`,
-        `advance_invoice_ids`. Készpénz (`CASH`) az API-n tiltott (422).
+        `advance_invoice_ids`. Készpénz (`CASH`) csak egyéni vállalkozó és
+        adószámos magánszemély cégnél; társas cégnél tiltott (422).
       properties:
         external_reference:
           type: string
@@ -2013,8 +2316,8 @@ components:
         payment_due_date: { type: [string, 'null'], format: date }
         payment_method:
           type: [string, 'null']
-          enum: [TRANSFER, CARD, VOUCHER, OTHER, null]
-          description: Készpénz (CASH) az API-n tiltott (422)
+          enum: [TRANSFER, CARD, CASH, VOUCHER, OTHER, null]
+          description: CASH csak egyéni vállalkozó és adószámos magánszemély cégnél (pénztárbizonylat nélkül rögzül); társas cégnél 422
         currency: { type: string, minLength: 3, maxLength: 3, example: HUF }
         exchange_rate:
           type: [string, 'null']
@@ -2038,9 +2341,9 @@ components:
             Kiegyenlítettre jelölés a kiállítással egy menetben (csak
             `finalize: true` mellett, `payment_method`-dal). Ettől lesz
             kitöltve a `paid_at`, amit a NAV `advancePaymentDate` elsődleges
-            forrásként használ. Bekapcsolt fizetés-eseménysorú egyéni
-            vállalkozó és adószámos magánszemély cégnél nem kérhető (`422`,
-            `errors.mark_paid`, 0.30.0).
+            forrásként használ. Minden cégformán kérhető (0.33.0 óta); bekapcsolt
+            fizetés-eseménysorú egyéni vállalkozó és adószámos magánszemély
+            cégnél a felülettel azonos szabálykészleten rögzül.
         lines:
           type: array
           minItems: 1
@@ -2087,6 +2390,16 @@ components:
             `preview_hash` mezője ehhez köti a kiállítást.
         is_stornoed: { type: boolean }
         related_invoice_id: { type: [integer, 'null'] }
+        external_base:
+          type: [object, 'null']
+          description: |
+            Csak akkor tartalmaz objektumot, ha a helyesbítő vagy sztornó számla alapszámláját más programban állították ki. Egyébként null. Új mező, a meglévő mezők változatlanok.
+          properties:
+            invoice_number: { type: string }
+            issue_date: { type: [string, 'null'], format: date }
+            external_invoice_id:
+              type: [integer, 'null']
+              description: A külső számla azonosítója (GET /external-invoices/{id}).
         advance_invoice_ids:
           type: array
           items: { type: integer }
@@ -2196,6 +2509,131 @@ components:
         finalized_at: { type: [string, 'null'], format: date-time }
         stornoed_at: { type: [string, 'null'], format: date-time }
         created_at: { type: [string, 'null'], format: date-time }
+
+    CorrectionDraftInput:
+      type: object
+      required: [external_reference, lines]
+      description: 'Helyesbítő piszkozat létrehozása MTX-ben vagy más programban kiállított alapszámlához. A fejlécmezők elhagyhatók: a rendszer ilyenkor az alapszámla értékeit veszi át, a megadott értékek felülírják azokat. A kelt nem állítható; a pénznemet és a vevőt a módosítási szabályok határozzák meg.'
+      properties:
+        external_reference:
+          type: string
+          maxLength: 100
+          description: Idempotenciakulcs (a helyesbítők saját névterében).
+        partner_id:
+          type: [integer, 'null']
+          description: Csak külső alapszámlánál adható meg, ha a NAV-adatokból nem azonosítható a vevő. MTX-ben kiállított alapszámlánál tiltott.
+        modification_reason:
+          type: [string, 'null']
+          maxLength: 2000
+        expected_gross_total:
+          type: [string, 'null']
+          description: A különbözet várt bruttó összege (decimális karakterlánc; csökkentésnél negatív).
+        fulfillment_date: { type: [string, 'null'], format: date }
+        payment_due_date: { type: [string, 'null'], format: date }
+        payment_method: { type: [string, 'null'] }
+        exchange_rate: { type: [string, 'null'] }
+        language: { type: [string, 'null'] }
+        notes: { type: [string, 'null'], maxLength: 5000 }
+        payment_notes: { type: [string, 'null'], maxLength: 2000 }
+        lines:
+          type: array
+          minItems: 1
+          maxItems: 200
+          description: 'A különbözetet tartalmazó tételek (CorrectionLineInput). Két fajta sor: (1) önálló különbözetsor — az InvoiceLineInput mezői, a quantity előjeles, de nem lehet nulla; (2) MTX-ben kiállított alapszámlánál az eredeti tételre hivatkozó sor (original_line_id) — ilyenkor a termék és az áfakód az eredetié (product_id, vat_rate_code nem adható meg), a mennyiség, az ár és a leíró mezők elhagyhatók (a mennyiség elhagyásával a tétel teljes ellentételezése). Külső alapszámlánál az original_line_id tiltott.'
+          items: { $ref: '#/components/schemas/CorrectionLineInput' }
+
+    CorrectionLineInput:
+      type: object
+      description: |
+        Helyesbítő különbözetsor. original_line_id NÉLKÜL: vagy product_id, vagy a leíró
+        mezők (description, unit, net_unit_price VAGY gross_unit_price, vat_rate_code), és a
+        quantity kötelező (előjeles, nem nulla). original_line_id MELLETT (csak MTX-ben kiállított
+        alapszámlánál): a product_id és a vat_rate_code tiltott, minden más mező elhagyható.
+      properties:
+        original_line_id:
+          type: [integer, 'null']
+          minimum: 1
+          description: Az alapszámla (vagy a lánc) eredeti tételének azonosítója. Külső alapszámlánál tiltott.
+        product_id: { type: [integer, 'null'] }
+        description: { type: [string, 'null'], maxLength: 500 }
+        quantity:
+          type: [string, 'null']
+          description: Előjeles decimális különbözet stringként (pl. "-1"); nulla nem lehet. original_line_id mellett elhagyva a tétel teljes ellentételezése.
+        unit: { type: [string, 'null'], maxLength: 50 }
+        net_unit_price: { type: [string, 'null'], description: 'Nettó egységár stringként (lásd InvoiceLineInput).' }
+        gross_unit_price: { type: [string, 'null'], description: 'Bruttó egységár stringként (lásd InvoiceLineInput); a net_unit_price-szal együtt nem adható meg.' }
+        vat_rate_code: { type: [string, 'null'], description: 'NAV ÁFA-kód (lásd InvoiceLineInput).' }
+
+    ExternalStornoInput:
+      type: object
+      properties:
+        modification_reason: { type: [string, 'null'], maxLength: 2000 }
+        partner_id:
+          type: [integer, 'null']
+          description: A vevő partnerazonosítója, ha a NAV-adatok alapján nem azonosítható.
+
+    ExternalFinalDraftInput:
+      type: object
+      required: [external_invoice_ids]
+      properties:
+        external_invoice_ids:
+          type: array
+          minItems: 1
+          maxItems: 10
+          items: { type: integer }
+          description: A beszámítandó külső előlegszámlák különböző azonosítói.
+        partner_id: { type: [integer, 'null'] }
+        fulfillment_date:
+          type: [string, 'null']
+          format: date
+          description: Ha nincs megadva, az első előlegszámla teljesítési dátuma.
+
+    ExternalInvoice:
+      type: object
+      description: Más programban kiállított, NAV-ból letöltött kimenő számla (alapszámla vagy módosító okirat).
+      properties:
+        id: { type: integer }
+        invoice_number: { type: string }
+        operation:
+          type: [string, 'null']
+          description: CREATE, MODIFY vagy STORNO
+        original_invoice_number: { type: [string, 'null'] }
+        modification_index: { type: [integer, 'null'] }
+        issue_date: { type: [string, 'null'], format: date }
+        fulfillment_date: { type: [string, 'null'], format: date }
+        category: { type: [string, 'null'] }
+        currency: { type: [string, 'null'] }
+        customer:
+          type: object
+          properties:
+            name: { type: [string, 'null'] }
+            tax_number: { type: [string, 'null'] }
+        net_total: { type: [string, 'null'] }
+        gross_total: { type: [string, 'null'] }
+        lines_available:
+          type: boolean
+          description: Csak az egyedi lekérésben (`GET /external-invoices/{id}`) szerepel. Értéke `false`, ha csak kivonatszintű NAV-adat érhető el.
+        lines:
+          type: [array, 'null']
+          description: Csak az egyedi lekérésben szerepel. A kiválasztott okirat NAV-ból letöltött tételeit tartalmazza, nem a számlalánc hatályos állapotát; ha csak kivonatszintű adat érhető el, értéke `null`.
+          items:
+            type: object
+            properties:
+              line_number: { type: integer }
+              description: { type: [string, 'null'] }
+              quantity: { type: [string, 'null'] }
+              unit: { type: [string, 'null'] }
+              net_unit_price: { type: [string, 'null'] }
+              net_amount: { type: [string, 'null'] }
+              vat_amount: { type: [string, 'null'] }
+              gross_amount: { type: [string, 'null'] }
+              vat_rate:
+                type: [string, 'null']
+                description: Százalékos kulcs (pl. `27`), vagy a NAV-eset kódja (pl. `AAM`, `TAM`, `DOMESTIC_REVERSE_CHARGE`).
+              advance_indicator: { type: boolean }
+              line_operation:
+                type: [string, 'null']
+                description: Módosító okirat tételén `CREATE` vagy `MODIFY`.
 
     InvoiceCreateResponse:
       type: object

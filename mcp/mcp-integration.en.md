@@ -1,4 +1,4 @@
-<!-- Generált fájl — forrás: mtxszamla.hu 0.32.1. Ne szerkessze kézzel. -->
+<!-- Generált fájl — forrás: mtxszamla.hu 0.40.0. Ne szerkessze kézzel. -->
 
 # mtxszamla — MCP integration: invoicing from an AI agent
 
@@ -10,7 +10,7 @@
 
 ## 1. What MCP is and what the MTX Számla MCP server offers
 
-A hosted Streamable HTTP MCP server at `https://<domain>/mcp` that wraps the existing REST API in nine tools, authenticated with a company-bound Bearer MCP key (created on the MCP tab of the API connections page; a REST key gets `403 key-kind-mismatch`).
+A hosted Streamable HTTP MCP server at `https://<domain>/mcp` provides fourteen tools backed by the existing REST API. Authentication uses a company-bound Bearer MCP key (created on the MCP tab of the API connections page; a REST key returns `403 key-kind-mismatch`).
 
 ## 2. Prerequisites
 
@@ -22,7 +22,11 @@ The MCP server uses the REST API scopes plus the new `invoice:send-email` scope;
 
 ## 4. The tools
 
-Nine tools and two resources: purpose, input, output, error codes and the `confirm` gate of `finalize_invoice` and `send_invoice_email`. Since schema 2.1.0 every tool and resource has a one-line bilingual title ("Cégadatok / Company context") and every tool carries an explicit `readOnlyHint` or `destructiveHint` (`send_invoice_email` and `finalize_invoice` are destructive, `create_invoice_draft` is not). Since schema 2.2.0 all four hints (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) are explicit on every tool, `finalize_invoice`, `send_invoice_email` and `create_invoice_draft` are open world (NAV, e-mail, and the NAV tax number check of an inline company buyer), every tool publishes a detailed `outputSchema` (at the root the three shared fields are required and the rest depend on the branch; nested objects such as totals, lines, partner, product, invoice and approval are fully described, amounts as decimal strings), OAuth access tokens carry the `/mcp` resource as audience (RFC 8707; a foreign `resource` gets `invalid_target`), and every authorization response includes `iss` (RFC 9207).
+Fourteen tools and two resources: purpose, input, output, error codes and the `confirm` gate of `finalize_invoice` and `send_invoice_email`. Since schema 2.1.0 every tool and resource has a one-line bilingual title ("Cégadatok / Company context") and every tool carries an explicit `readOnlyHint` or `destructiveHint` (`send_invoice_email` and `finalize_invoice` are destructive, `create_invoice_draft` is not). Since schema 2.2.0 all four hints (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) are explicit on every tool, `finalize_invoice`, `send_invoice_email` and `create_invoice_draft` are open world (NAV, e-mail, and the NAV tax number check of an inline company buyer), every tool publishes a detailed `outputSchema` (at the root the three shared fields are required and the rest depend on the branch; nested objects such as totals, lines, partner, product, invoice and approval are fully described, amounts as decimal strings), OAuth access tokens carry the `/mcp` resource as audience (RFC 8707; a foreign `resource` gets `invalid_target`), and every authorization response includes `iss` (RFC 9207).
+
+Since 0.37.0, `list_external_invoices` lists outgoing invoices issued in another invoicing program using the company’s downloaded NAV data (live mode only). The `get_external_invoice` tool retrieves one of these invoices with its lines, without calling NAV. The lines belong to the selected document and do not represent the effective state of the invoice chain. If only summary data is available, `lines = null` and `lines_available = false`.
+
+The `create_correction_invoice_draft` tool also accepts `external_invoice_id` instead of `invoice_id` for an external invoice, without `original_line_id`. The `create_storno_invoice_draft` tool creates a storno invoice draft for either an invoice issued in MTX Számla or an external invoice. The `get_invoice` and `list_invoices` tools return external base invoice details in `external_base` (null when there is no external base invoice). Issuing a draft still requires confirmation through `finalize_invoice`.
 
 ## 5. Operating modes: test and live
 
@@ -72,7 +76,7 @@ OAuth 2.0 (0.15.0): only pre-registered clients can connect (the confidential cl
 
 ## 13. Limitations in version 1.0
 
-No proforma, advance, storno or payment tools, no later payment recording (`paid_on_issue` at issue is supported), no OAuth sign-in from Claude Code (it uses a Client ID Metadata Document; use an API key), and not available to sole proprietors.
+No tools for pro forma invoices, advance invoices or payments. Cancellation invoice drafts are supported through `create_storno_invoice_draft` since 0.37.0; issuing requires confirmation through `finalize_invoice`. There is no later payment recording (`paid_on_issue` at issue is supported), no OAuth sign-in from Claude Code (it uses a Client ID Metadata Document; use an API key). Sole traders and private individuals with a tax number can use MCP too; the MCP connection must be enabled separately for each company.
 
 ## 14. Related pages and documents
 
