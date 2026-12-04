@@ -53,6 +53,8 @@ OpenAPI: [api/openapi.yaml](api/openapi.yaml) (a futó rendszerből is:
   `initialize`-os egyeztetés is működik).
 - Belépés: **bejelentkezéssel** (OAuth 2.0: Claude; ChatGPT egyedi klienssel) vagy **MCP-kulccsal**
   (`Authorization: Bearer` vagy `X-API-Key` fejléc).
+- Claude Code-bővítmény: [MATRIX-CBS-Kft/mtxszamla-claude-plugin](https://github.com/MATRIX-CBS-Kft/mtxszamla-claude-plugin)
+  (telepítés: [mcp/mcp/csatlakozas.md](mcp/mcp/csatlakozas.md), 3. pont).
 - **Megerősítési kapu:** a kiállítás és a levélküldés első hívása csak előnézetet
   ad; a végrehajtáshoz a felhasználó kifejezett jóváhagyása után `confirm=true`
   kell, a kiállításnál az előnézet `preview_hash`-ével.

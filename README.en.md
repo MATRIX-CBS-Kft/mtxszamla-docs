@@ -56,6 +56,8 @@ The full API description is currently available in Hungarian:
   `initialize` handshake also works).
 - Sign-in: **with your account** (OAuth 2.0: Claude; ChatGPT with a dedicated client) or with an **MCP key**
   (`Authorization: Bearer` or `X-API-Key` header).
+- Claude Code plugin: [MATRIX-CBS-Kft/mtxszamla-claude-plugin](https://github.com/MATRIX-CBS-Kft/mtxszamla-claude-plugin)
+  (installation: [mcp/mcp/connect.en.md](mcp/mcp/connect.en.md), section 3).
 - **Confirmation gate:** the first call of issuing and of sending an email only
   returns a preview; to execute, `confirm=true` is needed after the user's explicit
   approval, and issuing also needs the preview's `preview_hash`.

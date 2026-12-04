@@ -48,8 +48,24 @@ Ha a bejelentkezés nem használható:
 
 ## 3. Claude Code
 
-A Claude Code-hoz MCP-kulcs kell. A kulcsot környezeti változóban tartsa, ne a
-fájlban:
+**Bővítménnyel (a legegyszerűbb):** a `claude mcp add` parancs helyett
+futtassa sorrendben a következő két parancsot:
+
+```text
+/plugin marketplace add MATRIX-CBS-Kft/mtxszamla-claude-plugin
+/plugin install mtx-szamla@mtxszamla
+```
+
+A bővítmény bekapcsolásakor a Claude Code bekéri az MCP-kulcsot. Az első
+próbához **TESZT-kulcsot** adjon meg. Éles kulcsnál javasoljuk a
+„Kliens-tesztmód (számla csak piszkozat)” beállítás bekapcsolását. A kulcs a
+Claude Code biztonságos hitelesítőadat-tárolójában marad; nem kerül a bővítmény
+fájljaiba, a kódtárba vagy a beszélgetésbe. A bővítmény számlázási útmutatót
+(skillt) is tartalmaz (`/mtx-szamla:mtx-invoicing`). Forrás:
+<https://github.com/MATRIX-CBS-Kft/mtxszamla-claude-plugin>.
+
+**Bővítmény nélkül:** a Claude Code-hoz MCP-kulcs kell. A kulcsot környezeti
+változóban tartsa, ne fájlban:
 
 ```bash
 export MTX_API_KEY="mtx_test_xxxxxxxx…"   # a saját kulcsa
@@ -71,7 +87,7 @@ Vagy projekt-szinten, `.mcp.json` fájlban:
 }
 ```
 
-A `/mcp` paranccsal ellenőrizheti, hogy a tizenegy tool megjelent. A négy kész
+A `/mcp` paranccsal ellenőrizheti, hogy a tizennégy tool megjelent. A négy kész
 parancsot (prompt) a `/` menüben találja: `issue_invoice`, `monthly_invoice_list`,
 `resend_invoice`, `correct_invoice`.
 

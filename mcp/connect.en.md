@@ -47,8 +47,24 @@ If sign-in cannot be used:
 
 ## 3. Claude Code
 
-Claude Code needs an MCP key. Keep the key in an environment variable, not in a
-file:
+**With the plugin (the simplest option):** instead of using `claude mcp add`,
+run the following two commands in order:
+
+```text
+/plugin marketplace add MATRIX-CBS-Kft/mtxszamla-claude-plugin
+/plugin install mtx-szamla@mtxszamla
+```
+
+When the plugin is enabled, Claude Code asks for your MCP key. Use a **TEST key**
+for your first trial. For a live key, we recommend enabling “Client test mode
+(draft invoices only)”. Claude Code keeps the key in its secure credential store;
+it is not saved in the plugin files or repository, or included in the
+conversation. The plugin also includes an invoicing guide (skill)
+(`/mtx-szamla:mtx-invoicing`). Source:
+<https://github.com/MATRIX-CBS-Kft/mtxszamla-claude-plugin>.
+
+**Without the plugin:** Claude Code needs an MCP key. Keep the key in an
+environment variable, not in a file:
 
 ```bash
 export MTX_API_KEY="mtx_test_xxxxxxxx…"   # your own key
@@ -70,7 +86,7 @@ Or per project, in a `.mcp.json` file:
 }
 ```
 
-The `/mcp` command shows whether the eleven tools are available. The four ready-made
+The `/mcp` command shows whether the fourteen tools are available. The four ready-made
 commands (prompts) are in the `/` menu: `issue_invoice`, `monthly_invoice_list`,
 `resend_invoice`, `correct_invoice`.
 
