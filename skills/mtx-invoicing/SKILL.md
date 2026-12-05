@@ -1,4 +1,4 @@
-<!-- Generált fájl — forrás: mtxszamla.hu 0.40.2. Ne szerkessze kézzel. -->
+<!-- Generált fájl — forrás: mtxszamla.hu 0.40.3. Ne szerkessze kézzel. -->
 
 ---
 name: mtx-invoicing
