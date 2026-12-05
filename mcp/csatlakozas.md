@@ -1,4 +1,4 @@
-<!-- Generált fájl — forrás: mtxszamla.hu 0.40.0. Ne szerkessze kézzel. -->
+<!-- Generált fájl — forrás: mtxszamla.hu 0.40.2. Ne szerkessze kézzel. -->
 
 # MCP-csatlakozás lépésről lépésre
 
@@ -26,8 +26,12 @@ https://mtxszamla.hu/mcp
 
 ## 1. Claude — bejelentkezéssel (ajánlott)
 
-1. A Claude-ban: *Beállítások → Connectors → Add custom connector*, URL
-   `https://mtxszamla.hu/mcp`, Authentication: **Sign in**, majd *Connect*.
+Az MTX Számla a Claude-könyvtárban is megtalálható:
+<https://claude.ai/directory/mtx-szamla>. Innen URL megadása nélkül csatlakozhat;
+ugyanazzal a Claude-fiókkal a Claude Code is használja a kapcsolatot.
+
+1. A Claude-ban kattintson a könyvtár oldalán a *Connect* gombra, vagy válassza a *Beállítások → Connectors → Add
+   custom connector*, URL `https://mtxszamla.hu/mcp`, Authentication: **Sign in**, majd *Connect*.
 2. Az MTX Számla felületén jelentkezzen be (kétlépcsős azonosítással is), és a
    hozzájárulási oldalon válassza ki a céget, az üzemmódot (alapból teszt) és a
    jogköröket.

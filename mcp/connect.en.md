@@ -1,4 +1,4 @@
-<!-- Generált fájl — forrás: mtxszamla.hu 0.40.0. Ne szerkessze kézzel. -->
+<!-- Generált fájl — forrás: mtxszamla.hu 0.40.2. Ne szerkessze kézzel. -->
 
 # Connecting to MCP step by step
 
@@ -26,8 +26,12 @@ https://mtxszamla.hu/mcp
 
 ## 1. Claude — sign in (recommended)
 
-1. In Claude: *Settings → Connectors → Add custom connector*, URL
-   `https://mtxszamla.hu/mcp`, Authentication: **Sign in**, then *Connect*.
+MTX Számla is listed in the Claude Directory:
+<https://claude.ai/directory/mtx-szamla>. From there, you can connect without entering a URL.
+Claude Code can also use the connection with the same Claude account.
+
+1. In Claude, click *Connect* on the directory page, or go to *Settings → Connectors → Add custom
+   connector*, URL `https://mtxszamla.hu/mcp`, Authentication: **Sign in**, then *Connect*.
 2. Sign in to MTX Számla (two-factor authentication works too) and on the consent
    page choose the company, the mode (test by default) and the permissions.
 3. After approval Claude connects without a key. The connection is listed on the

@@ -1,4 +1,4 @@
-<!-- Generált fájl — forrás: mtxszamla.hu 0.40.0. Ne szerkessze kézzel. -->
+<!-- Generált fájl — forrás: mtxszamla.hu 0.40.2. Ne szerkessze kézzel. -->
 
 # Biztonsági hiba bejelentése / Reporting a security issue
 
