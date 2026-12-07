@@ -1,4 +1,4 @@
-<!-- Generált fájl — forrás: mtxszamla.hu 0.41.2. Ne szerkessze kézzel. -->
+<!-- Generált fájl — forrás: mtxszamla.hu 0.41.3. Ne szerkessze kézzel. -->
 
 # MTX Számla — developer documentation
 
@@ -64,6 +64,16 @@ The full API description is currently available in Hungarian:
 - **Administrator approval (0.41.0):** by default, live connections also require the
   company administrator's approval to issue invoices and send invoice emails. In that case,
   `confirm=true` returns `pending_approval: true`, and `get_invoice` shows the state.
+- **Security brakes:** enforced by the server, so the agent cannot bypass them.
+  Access requires an MCP key or OAuth authentication and is restricted to one company
+  and the granted scopes. REST and MCP keys are not interchangeable. Test and live
+  modes are separate. Invoicing begins with a draft; only issuing and emailing
+  invoices are irreversible. Before an invoice number is assigned, safeguards apply:
+  an issuance limit, a gross amount range, automatic suspension and an emergency brake.
+  Optional restrictions include a partner allowlist, source check and IP restriction.
+  Invoices can only be emailed to the partner's stored address. Administrators receive
+  notifications, and every call is recorded in the request log. Overview table:
+  [mcp/mcp-integration.en.md](mcp/mcp-integration.en.md), section 12.
 
 | Tool | What it does |
 |---|---|

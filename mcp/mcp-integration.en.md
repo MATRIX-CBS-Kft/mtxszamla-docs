@@ -1,4 +1,4 @@
-<!-- Generált fájl — forrás: mtxszamla.hu 0.41.2. Ne szerkessze kézzel. -->
+<!-- Generált fájl — forrás: mtxszamla.hu 0.41.3. Ne szerkessze kézzel. -->
 
 # mtxszamla — MCP integration: invoicing from an AI agent
 
@@ -66,7 +66,26 @@ Every `/mcp` call appears in the request log with Source and Tool columns; the p
 
 ## 12. Security
 
-The key is the company; secrets never appear in responses; minimal scopes; human approval for irreversible steps; recipients cannot be chosen.
+**All brakes in one place.** The server enforces every layer of protection. The agent can neither see nor change the settings.
+
+| Layer | How it works | Default | Response when blocked |
+|---|---|---|---|
+| Authentication and key type | only an MCP key or OAuth token on `/mcp`; a REST key cannot be used here, nor an MCP key on REST | always | `401`, `403 key-kind-mismatch` |
+| Scopes and company isolation | the connection sees one company's data, with the granted scopes | always | `forbidden-scope`, `not-found` |
+| Mode separation | a test connection sees and issues test documents only; no cross-submission to NAV | always | `not-found` |
+| Draft first | other tools read data, add partners or create drafts; only `finalize_invoice` and `send_invoice_email` are irreversible | always | — |
+| Preview + `confirm` + `preview_hash` | both actions begin with a preview; invoices can only be issued with the confirmed preview content | always | `preview-stale` |
+| Administrator approval | issuing and emailing invoices require a company administrator's approval, confirmed with a password or hardware key; a request is valid for 24 hours; issuance requests expire if the draft changes, email requests if the invoice or recipient changes | live: on, test: off | `pending_approval: true` |
+| Automated issuance safeguards (7) | issuance limit, gross amount range, automatic suspension, emergency brake — BEFORE the invoice number is assigned | 10/hour, 50/24 hours; HUF 0–1,000,000; 3 breaches / 10 min; 100/hour, 300/24 hours | `issuance-limit-exceeded`, `invoice-amount-out-of-range`, `key-suspended`, `emergency-brake` |
+| Partner allowlist, source check (7) | invoices only for allowed partners; source check uses the client’s self-reported name and is not authentication | off | `partner-not-allowed`, `source-not-allowed` |
+| Sending email | only the partner's stored email address can be used; test documents cannot be sent; hourly limit | 30/hour per connection | `rate-limited` |
+| IP restriction, Origin check, failed authentication | network restriction; 10 failed attempts / 10 min → 30-minute IP block | IP list: empty; Origin: `report` | `403`, `429` |
+| Notifications and log | email to admins: live issuance or email without approval, stopped issuance, approval switched off, unusual traffic; every call is in the request log | on | — |
+| Suspension, revocation | the admin can stop the connection at once; a suspended connection allows read-only operations | — | `403 key-suspended`, `401` |
+
+A tool permission given in the client (Claude, ChatGPT, an agent) and the model's `confirm: true` are **not** security gates. This is why server-side administrator approval is needed.
+
+The key is the company; secrets never appear in responses; minimal scopes; recipients cannot be chosen.
 
 The machine issuance protections (section 7) run only on MCP. The company admin manages them on the API connections page (company defaults on the MCP tab, custom values when editing a key); the agent can neither see nor change them. They do not run on the REST API, so give AI agents an MCP key.
 

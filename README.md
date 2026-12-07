@@ -1,4 +1,4 @@
-<!-- Generált fájl — forrás: mtxszamla.hu 0.41.2. Ne szerkessze kézzel. -->
+<!-- Generált fájl — forrás: mtxszamla.hu 0.41.3. Ne szerkessze kézzel. -->
 
 # MTX Számla — fejlesztői dokumentáció
 
@@ -62,6 +62,16 @@ OpenAPI: [api/openapi.yaml](api/openapi.yaml) (a futó rendszerből is:
   kiállítás és a levélküldés a cég adminisztrátorának jóváhagyására is vár; ilyenkor a
   `confirm=true` `pending_approval: true` választ ad, az állapotot a `get_invoice`
   mutatja.
+- **Biztonsági fékek:** a szerver érvényesíti őket, az ügynök nem kerülheti meg.
+  A hozzáférés MCP-kulccsal vagy OAuth-hitelesítéssel, egyetlen cégre és meghatározott
+  jogosultságokra korlátozva lehetséges. A REST- és MCP-kulcsok nem cserélhetők fel.
+  A teszt- és éles üzemmód elkülönül. A számlázás piszkozattal indul; csak a kiállítás
+  és az e-mailes küldés visszafordíthatatlan. A sorszám kiosztása előtt ellenőrzött
+  kiállítási korlát, bruttóösszeg-sáv, automatikus felfüggesztés és vészfék védi a
+  kiállítást. Választható a partner-engedélylista, a forrás-ellenőrzés és az IP-korlát.
+  Számlalevél csak a partner rögzített címére küldhető. Az adminisztrátorok értesítést
+  kapnak, és minden hívás szerepel a Kérés-naplóban. Áttekintő táblázat:
+  [mcp/mcp-integracio.md](mcp/mcp-integracio.md), 12. fejezet.
 
 | Tool | Mit csinál |
 |---|---|

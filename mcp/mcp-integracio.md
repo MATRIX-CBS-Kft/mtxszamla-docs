@@ -1,4 +1,4 @@
-<!-- Generált fájl — forrás: mtxszamla.hu 0.41.2. Ne szerkessze kézzel. -->
+<!-- Generált fájl — forrás: mtxszamla.hu 0.41.3. Ne szerkessze kézzel. -->
 
 # mtxszamla — MCP-integráció: számlázás AI-ügynökből
 
@@ -366,8 +366,10 @@ számlával javítható, amit az MCP v1 nem tud kiállítani.
 **Kimenet kiállítás után:** a 4.5 mezői, valamint `invoice_number`, `status:
 finalized`, `already_finalized`, `nav_status` (a legutóbbi NAV-tranzakció állapota,
 vagy `QUEUED`, amíg a beküldés sorban áll; demó cégnél `null`, mert ott NAV-adatszolgáltatás
-nincs), `pdf_url` (a REST PDF-végpont,
-Bearer-kulccsal) és `pdf_resource_uri` (`mtx://invoice/{id}/pdf`).
+nincs), `pdf_url` és `pdf_resource_uri` (mindkettő értéke
+`mtx://invoice/{id}/pdf`). Az MCP-kliens a PDF-et a `resources/read` hívással
+olvashatja be. A 0.41.3-as verzió előtt a `pdf_url` a REST-végpontra mutatott,
+amely MCP-kulccsal nem érhető el.
 
 **Idempotens:** már kiállított bizonylatra ugyanaz a válasz érkezik
 (`already_finalized: true`), nem hiba — a REST ilyenkor `409`-et ad. Párhuzamos
@@ -643,8 +645,9 @@ folyamat (9. fejezet) 4. lépése csak előnézet.
   csak olvasható dokumentumként, a `test_mode`/`environment`/`mcp_version`
   mezőkkel.
 - **`mtx://invoice/{id}/pdf`** (`application/pdf`, base64 `blob`) — a
-  véglegesített számla **véglegesítéskor tárolt** PDF-je. Soha nem generálódik
-  újra (bizonylat-megőrzés); a REST `pdf_url` mellette megmarad. Scope:
+  számla **a véglegesítéskor tárolt** PDF-je. A rendszer a bizonylatmegőrzés
+  érdekében soha nem generálja újra. A REST-kliens továbbra is a saját REST-kulcsával a
+  `GET /api/v1/invoices/{id}/pdf` végpontot használja. Scope:
   `invoice:read`. Hiba esetén a resource JSON-RPC hibát ad, a gépi kód az
   `error.message` elején: `[not-found]` (idegen vagy nem látható bizonylat),
   `[pdf-not-available]` (piszkozat vagy hiányzó fájl), `[forbidden-scope]`.
@@ -1131,6 +1134,27 @@ Skill-minta a Marveen-ügynökökhöz: `docs/api/marveen-skill/mtxszamla-szamlaz
 ---
 
 ## 12. Biztonság
+
+**A fékek egy helyen.** Minden védelmi réteget a szerver érvényesít. Az ügynök nem látja és nem
+módosíthatja a beállításokat. A részleteket a hivatkozott szakaszok ismertetik.
+
+| Réteg | Működés | Alapérték | Válasz elutasításkor |
+|---|---|---|---|
+| Hitelesítés és kulcsfajta | csak MCP-kulcs vagy OAuth-token az `/mcp`-n; REST-kulcs itt, MCP-kulcs a REST-en nem használható | mindig | `401`, `403 key-kind-mismatch` |
+| Scope és cég-izoláció | a kapcsolat egy cég adatait látja, a megadott scope-okkal | mindig | `forbidden-scope`, `not-found` |
+| Üzemmód-szétválasztás | tesztkapcsolat csak tesztbizonylatot lát és állít ki; nincs keresztbeküldés a NAV felé | mindig | `not-found` |
+| Piszkozat először | a többi tool adatot olvas, partnert vagy piszkozatot hoz létre; visszafordíthatatlan csak a `finalize_invoice` és a `send_invoice_email` | mindig | — |
+| Előnézet + `confirm` + `preview_hash` | mindkét művelet előnézettel indul; kiállítás csak a megerősített előnézetnek megfelelő tartalommal | mindig | `preview-stale` |
+| Adminisztrátori jóváhagyás (4.6, 4.9) | a számla kiállítása és e-mailes küldése a cég adminisztrátorának jóváhagyására vár (jelszavas vagy hardverkulcsos megerősítés); a kérés 24 óráig érvényes; kiállításnál a piszkozat, küldésnél a számla vagy a címzett változásakor érvényét veszti | éles: BE, teszt: KI | `pending_approval: true` |
+| Gépi kiállítás védelmei (7.1) | kiállítási korlát, bruttó-sáv, automatikus felfüggesztés, vészfék — a sorszám kiosztása ELŐTT | 10/óra, 50/24 óra; 0–1 000 000 Ft; 3 túllépés / 10 perc; 100/óra, 300/24 óra | `issuance-limit-exceeded`, `invoice-amount-out-of-range`, `key-suspended`, `emergency-brake` |
+| Partner-engedélylista, forrás-ellenőrzés (7.1) | kiállítás csak az engedélyezett partnereknek; a forrás-ellenőrzés a kliens önbevallott nevét ellenőrzi, nem hitelesítés | KI | `partner-not-allowed`, `source-not-allowed` |
+| Levélküldés (4.9) | a címzett csak a partner rögzített e-mail-címe lehet; tesztbizonylat nem küldhető; óránkénti korlát | 30/óra kapcsolatonként | `rate-limited` |
+| IP-korlát, Origin-ellenőrzés, hibás hitelesítés | hálózati szűkítés; 10 hibás kísérlet / 10 perc → 30 perc IP-blokk | IP-lista: üres; Origin: `report` | `403`, `429` |
+| Értesítés és napló | levél az adminoknak: jóváhagyás nélküli éles kiállítás vagy levél, megállítás, jóváhagyás kikapcsolása, szokatlan forgalom; minden hívás a Kérés-naplóban | BE | — |
+| Felfüggesztés, visszavonás | az admin azonnal leállíthatja a kapcsolatot; felfüggesztve csak olvasás | — | `403 key-suspended`, `401` |
+
+A kliensben (Claude, ChatGPT, ügynök) adott eszköz-engedély és a modell `confirm: true`-ja
+**nem** biztonsági kapu. Ezért van szükség a szerveroldali adminisztrátori jóváhagyásra.
 
 1. **A kulcs = a cég.** Aki a kulcsot birtokolja, a scope-jai szerint a cég nevében
    számlázik. A kulcs szerveroldali titok: ügynök-konfigurációban környezeti
