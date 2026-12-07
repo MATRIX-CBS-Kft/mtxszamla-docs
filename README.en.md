@@ -1,4 +1,4 @@
-<!-- Generált fájl — forrás: mtxszamla.hu 0.40.3. Ne szerkessze kézzel. -->
+<!-- Generált fájl — forrás: mtxszamla.hu 0.41.0. Ne szerkessze kézzel. -->
 
 # MTX Számla — developer documentation
 
@@ -61,6 +61,9 @@ The full API description is currently available in Hungarian:
 - **Confirmation gate:** the first call of issuing and of sending an email only
   returns a preview; to execute, `confirm=true` is needed after the user's explicit
   approval, and issuing also needs the preview's `preview_hash`.
+- **Administrator approval (0.41.0):** by default, live connections also require the
+  company administrator's approval to issue invoices and send invoice emails. In that case,
+  `confirm=true` returns `pending_approval: true`, and `get_invoice` shows the state.
 
 | Tool | What it does |
 |---|---|

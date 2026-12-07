@@ -1,4 +1,4 @@
-<!-- Generált fájl — forrás: mtxszamla.hu 0.40.3. Ne szerkessze kézzel. -->
+<!-- Generált fájl — forrás: mtxszamla.hu 0.41.0. Ne szerkessze kézzel. -->
 
 # MTX Számla — fejlesztői dokumentáció
 
@@ -58,6 +58,10 @@ OpenAPI: [api/openapi.yaml](api/openapi.yaml) (a futó rendszerből is:
 - **Megerősítési kapu:** a kiállítás és a levélküldés első hívása csak előnézetet
   ad; a végrehajtáshoz a felhasználó kifejezett jóváhagyása után `confirm=true`
   kell, a kiállításnál az előnézet `preview_hash`-ével.
+- **Adminisztrátori jóváhagyás (0.41.0):** éles kapcsolaton alapértelmezés szerint a
+  kiállítás és a levélküldés a cég adminisztrátorának jóváhagyására is vár; ilyenkor a
+  `confirm=true` `pending_approval: true` választ ad, az állapotot a `get_invoice`
+  mutatja.
 
 | Tool | Mit csinál |
 |---|---|

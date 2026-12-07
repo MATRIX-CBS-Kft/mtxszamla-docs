@@ -1,4 +1,4 @@
-<!-- Generált fájl — forrás: mtxszamla.hu 0.40.3. Ne szerkessze kézzel. -->
+<!-- Generált fájl — forrás: mtxszamla.hu 0.41.0. Ne szerkessze kézzel. -->
 
 ---
 name: mtx-invoicing
@@ -29,7 +29,14 @@ emailing them. A Hungarian summary is at the end.
    with the `preview_hash` of that preview.
 4. **Send email only when asked**, the same way: first `confirm=false` (show the
    recipient and the subject), then `confirm=true` after a separate approval.
-5. Never print the API key in a message or a log.
+5. **Company administrator approval may also be required.** On a live connection
+   this is the default: the preview shows `approval_required: true`, and
+   `confirm=true` returns `pending_approval: true` instead of issuing or sending.
+   This is not an error. Tell the user that the company administrator must approve
+   or reject the request in MTX Számla. Do not repeat the call; check the status with
+   `get_invoice` (`approval` for issuing, `email_approval` for the email) at most
+   once a minute. This server-side approval does not replace the user's approval.
+6. Never print the API key in a message or a log.
 
 ## Procedure
 
@@ -59,7 +66,9 @@ emailing them. A Hungarian summary is at the end.
    named in `pdf_resource_uri`.
 7. **Email (only on request):** `send_invoice_email` with `confirm=false` → show the
    recipient and the subject → after a separate approval, `confirm=true`. In TEST
-   mode sending is not possible (`test-mode-email` error) — say so.
+   mode sending is not possible (`test-mode-email` error) — say so. With
+   `pending_approval: true` the email is sent only after the administrator's
+   approval (ground rule 5).
 
 ## Correcting an issued invoice
 
@@ -97,6 +106,8 @@ Steps: `get_invoice` to show the original → agree the difference with the user
   `retry_after_seconds`. The draft was kept.
 - `invoice-amount-out-of-range`: the amount is outside the configured range — agree
   with the user; do not retry unchanged.
+- `approval-rejected`: the company administrator rejected this draft or email — do not
+  retry unchanged; ask the user.
 - `emergency-brake` / `key-suspended`: the connection has stopped — do not retry; the
   company administrator has to release it on the API connections page.
 - `mcp-disabled` or a permission error: the company administrator has to turn MCP on
@@ -113,6 +124,12 @@ Steps: `get_invoice` to show the original → agree the difference with the user
   kifejezett jóváhagyása után `confirm=true` az előnézet `preview_hash`-ével.
 - A kiállítás visszafordíthatatlan. E-mailt csak kérésre küldjön, külön
   jóváhagyással; TESZT módban nem küldhető.
+- Éles kapcsolaton alapértelmezés szerint a cég adminisztrátorának is jóvá kell
+  hagynia a kiállítást és az e-mail-küldést: ilyenkor az előnézetben
+  `approval_required: true`, a `confirm=true` pedig `pending_approval: true` választ
+  ad. Ez nem hiba: jelezze a felhasználónak, ne ismételje a hívást, és az állapotot
+  a `get_invoice` segítségével kérdezze le, legfeljebb percenként (`approval`, `email_approval`).
+  Elutasításnál (`approval-rejected`) változatlan formában ne próbálja újra.
 - Kiállított számlát javítani csak helyesbítő számlával (`create_correction_invoice_draft`,
   KÜLÖNBÖZET-sorokkal, csökkentésnél negatív mennyiséggel) vagy sztornóval (teljes visszavonás)
   lehet; a helyesbítő kiállítása ugyanúgy előnézettel és jóváhagyással megy. Meglévő tétel

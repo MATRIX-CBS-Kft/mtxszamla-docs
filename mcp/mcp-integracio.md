@@ -1,4 +1,4 @@
-<!-- Generált fájl — forrás: mtxszamla.hu 0.40.3. Ne szerkessze kézzel. -->
+<!-- Generált fájl — forrás: mtxszamla.hu 0.41.0. Ne szerkessze kézzel. -->
 
 # mtxszamla — MCP-integráció: számlázás AI-ügynökből
 
@@ -384,9 +384,14 @@ hívásnál is ez az eredmény.
 
 A NAV-adatszolgáltatás eredménye később a `get_invoice` `nav` mezőjéből követhető.
 
-**Jóváhagyás (0.14.0, ha a kapcsolaton be van kapcsolva).** Ha a cég adminja a
-kapcsolaton kiállítás előtti jóváhagyást kér, a `confirm: true` hívás **nem hiba**,
-hanem jóváhagyásra váró választ ad; a piszkozat megmarad, sorszám nem fogy:
+**Jóváhagyás (0.14.0; 0.41.0 óta éles kapcsolaton alapértelmezés).** Éles
+üzemmódú kapcsolaton a kiállítás alapértelmezés szerint a cég adminjának
+jóváhagyására vár; teszt üzemmódban alapértelmezés szerint nincs ilyen követelmény. A cég adminja ezt cégszinten
+(Automatikus / Mindig / Kikapcsolva) és kapcsolatonként állíthatja; a
+kikapcsoláshoz a következmények tudomásulvétele szükséges, és minden aktív cégadminisztrátor e-mailt kap róla. Az
+előnézet `approval_required` mezője előre jelzi, hogy a megerősítés jóváhagyásra
+fog várni. Ilyenkor a `confirm: true` hívás **nem hiba**, hanem jóváhagyásra váró
+választ ad; a piszkozat megmarad, nem kap sorszámot:
 
 ```json
 {"invoice_id": 812, "status": "draft", "pending_approval": true,
@@ -404,6 +409,10 @@ Elutasítás után a **változatlan** piszkozatra `approval-rejected` hiba jön;
 módosított piszkozat új kérést indít. A jóváhagyás pillanatában minden védelem
 (korlát, vészfék, sáv, felfüggesztés, forrás, partner) újra lefut — ha valamelyik
 megállítja, a kérés jóváhagyásra vár tovább.
+
+Ha a jóváhagyás ki van kapcsolva, és éles kapcsolaton jóváhagyás nélkül készül
+számla, a cég adminisztrátorai alapértelmezés szerint e-mailt kapnak róla.
+Az értesítés a cégszintű alapbeállításoknál kapcsolható ki.
 
 ### 4.6/A `create_correction_invoice_draft` — helyesbítő számla piszkozata (0.32.0)
 
@@ -546,9 +555,11 @@ a kelt, a pénznem és a vevő. Idegen cég, más üzemmód vagy más kapcsolat 
 egyezés); mindkettő vagy egyik sem: `validation-failed`. **Kimenet:** `invoice`
 (a REST `GET /invoices/{id}` válaszával azonos mezőkészlet: fej, tételek,
 fizetettség, NAV-állapot) és `pdf_resource_uri` (piszkozatnál `null`). Az MCP-n
-az `invoice` többlete az `approval` mező és a sorok `line_id`-je (lásd lent). Az `approval`: a legutóbbi jóváhagyási kérés
+az `invoice` többlete az `approval` és az `email_approval` mező, valamint a sorok `line_id`-je (lásd lent). Az `approval`: a kiállítás legutóbbi jóváhagyási kérése
 (`id`, `status`: `pending` | `approved` | `rejected` | `expired`, `requested_at`,
-`expires_at`, `decided_at`, `poll_after_seconds`), kérés nélkül `null`. A tételsorok
+`expires_at`, `decided_at`, `poll_after_seconds`), kérés nélkül `null`. Az
+`email_approval` (0.41.0) ugyanilyen szerkezetben a számlalevél küldésére vonatkozó
+legutóbbi jóváhagyási kérést tartalmazza (4.9). A tételsorok
 az MCP-n a `line_id`-t is hordozzák (0.32.1) — a helyesbítő `original_line_id`-je erre
 hivatkozik; a sor `advance_indicator` és `advance_source_invoice_id` mezője a végszámla
 előleg-levonás sorait jelöli.
@@ -605,6 +616,19 @@ küldhet számlát idegen címre.
 - **`confirm: true`** (éles bizonylaton) a levelet sorba állítja: `sent: true`,
   `status: "queued"`, `recipient`, `subject`, `email_log_id`. A tényleges kézbesítés
   a háttérsoron történik.
+
+**Jóváhagyás (0.41.0).** Ha a kapcsolaton jóváhagyás szükséges (éles kapcsolaton
+ez az alapértelmezés, lásd 4.6), az előnézet `approval_required: true` értéket ad,
+és a `confirm: true` hívás **nem küldi el a levelet**: jóváhagyási kérést rögzít, és `sent: false`,
+`pending_approval: true`, `approval` választ ad (nem hibát). A levél csak azután
+megy ki, hogy a cég adminja a felületen jóváhagyta; az állapotot a `get_invoice`
+`invoice.email_approval` mezője adja. A kérés arra a levélre vonatkozik, amelyet az
+adminisztrátor az oldalon lát: ha közben a partner e-mail-címe megváltozik, vagy a számla más úton
+kimegy, a kérés lejár, és a rendszer nem küldi el a levelet. Ugyanarra a levélre az ismételt
+`confirm: true` ugyanazt a kérést adja; jóváhagyott kérés esetén a válasz `sent: true`, újabb
+levél küldése nélkül. Elutasítás után ugyanarra a címre `approval-rejected` hibát ad.
+Kikapcsolt jóváhagyásnál a jóváhagyás nélkül kiment éles levélről a cég adminjai
+e-mailt kapnak (kikapcsolható).
 
 **TESZT bizonylat nem megy e-mailben.** TESZT üzemmódú bizonylatot (TESZT kulccsal
 vagy teszt módú cégnél) az MCP és a REST API nem küld el, mert a levél a partner
@@ -774,7 +798,7 @@ bekapcsolhatja:
 | Védelem | Működés | Hibakód |
 |---|---|---|
 | Partner-engedélylista | a kapcsolat csak a listán szereplő partnereknek állíthat ki; üres lista = nincs korlátozás. Az inline vevő a piszkozatnál partnerré oldódik fel, így az új (listán nem szereplő) partner tiltott | `partner-not-allowed` |
-| Kiállítás előtti jóváhagyás | a számla csak a cég adminjának jóváhagyása után készül el (4.6); a megerősítés `pending_approval` választ ad, nem hibát | — |
+| Kiállítás előtti jóváhagyás | éles kapcsolaton alapértelmezés (0.41.0): a számla kiállításához és e-mailes küldéséhez a cég adminisztrátorának jóváhagyása szükséges (4.6, 4.9); a megerősítés `pending_approval` választ ad, nem hibát | — |
 | Forrás-ellenőrzés | a kérés `params._meta["io.modelcontextprotocol/clientInfo"].name` értéke (kis-nagybetűtől függetlenül) az engedélyezett kliensnevek között; a név nélküli (régi protokollú) kérés tiltott. Bekapcsolt ellenőrzésnél a listán kívüli IP-ről érkező `/mcp` kérésről a cég adminja e-mailt kap (óránként legfeljebb egyet) | `source-not-allowed` |
 
 A kliensnév a kliens **önbevallása**: a forrás-ellenőrzés baleset-védelem (rossz
@@ -853,7 +877,7 @@ A validáció egy körben az **összes** hibás mezőt jelzi.
 | `emergency-brake` | vészfék: a kapcsolat leállt és felfüggesztődött (7.1) — ne próbálja újra |
 | `partner-not-allowed` | a számla partnere nincs a kapcsolat engedélyezett partnerei között (7.1) |
 | `source-not-allowed` | a kliens neve nincs a kapcsolat engedélyezett kliensei között (7.1) |
-| `approval-rejected` | a cég adminja ezt a (változatlan) piszkozatot elutasította (4.6) — ne próbálja újra változatlanul |
+| `approval-rejected` | a cég adminja ezt a (változatlan) piszkozatot vagy ugyanerre a címre szóló számlalevelet elutasította (4.6, 4.9) — ne próbálja újra változatlanul |
 | `aszf-acceptance-required` | HTTP 403 a JSON-RPC előtt: éles módban az ÁSZF-módosítás türelmi ideje lejárt, a cég admin még nem fogadta el — CSAK az író tool (`create_partner`, `create_invoice_draft`, `finalize_invoice`, `send_invoice_email`) tiltott, az olvasó toolok működnek; ne próbálja újra, a cég adminja az API-kapcsolatok oldalon fogadja el. A türelmi idő alatt a tool-eredmény `structuredContent.warnings` tömbje `aszf-acceptance-pending` elemet tartalmaz (határidővel) |
 
 ### 8.3 HTTP-szintű hibák (a tool meghívása előtt)
@@ -1114,9 +1138,12 @@ Skill-minta a Marveen-ügynökökhöz: `docs/api/marveen-skill/mtxszamla-szamlaz
    az `invoice:send-email` külön engedély.
 4. **Emberi jóváhagyás a visszafordíthatatlan lépésekhez.** A `confirm` kapu
    protokoll-szinten rögzíti, hogy a kiállítás és a levélküldés előnézet után,
-   kifejezett megerősítéssel történjen. Az ügynök-kliens jóváhagyási
-   beállítását (pl. eszköz-engedélyezés) úgy érdemes megadni, hogy a
-   `finalize_invoice` és a `send_invoice_email` hívása emberi jóváhagyást kérjen.
+   kifejezett megerősítéssel történjen. A `confirm: true`-t azonban maga a modell
+   küldi, ezért ez önmagában nem biztonsági kapu: éles kapcsolaton 0.41.0 óta
+   alapértelmezés szerint a szerver is a cég adminjának jóváhagyását várja a
+   kiállítás és a levélküldés előtt (4.6, 4.9). Ezen felül az ügynök-kliens
+   jóváhagyási beállítását (pl. eszköz-engedélyezés) is érdemes úgy megadni, hogy
+   a `finalize_invoice` és a `send_invoice_email` hívása emberi jóváhagyást kérjen.
 5. **Címzett nem adható.** Az e-mail kizárólag a partner rögzített címére mehet.
 6. **Cég-izoláció.** Idegen cég, kapcsolat vagy üzemmód erőforrása `not-found`.
 7. **Üzemmód-szétválasztás.** A TESZT-kulcs csak TESZT bizonylatot lát és állít
@@ -1129,8 +1156,8 @@ Skill-minta a Marveen-ügynökökhöz: `docs/api/marveen-skill/mtxszamla-szamlaz
    visszavonás/rotáció (REST 3. fejezet) az MCP-kulcsokra is él.
 10. **Gépi kiállítás védelmei (csak MCP, 7.1).** A kiállítást a sorszám előtt korlát,
     bruttó-sáv, automatikus felfüggesztés és vészfék vizsgálja; kapcsolatonként
-    bekapcsolható a partner-engedélylista, a forrás-ellenőrzés és a kiállítás előtti
-    jóváhagyás (4.6). A beállításokat a cég adminja az API-kapcsolatok oldalon kezeli
+    bekapcsolható a partner-engedélylista és a forrás-ellenőrzés; a kiállításhoz és a
+    levélküldéshez éles kapcsolaton alapértelmezés szerint jóváhagyás szükséges (4.6, 4.9). A beállításokat a cég adminja az API-kapcsolatok oldalon kezeli
     (cég-alap az MCP fülön, egyedi érték a kulcs szerkesztésekor); az ügynök ezeket nem
     látja és nem módosíthatja. A REST API-n a védelmek nem futnak — AI-ügynöknek ezért
     MCP-kulcsot adjon.

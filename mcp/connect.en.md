@@ -1,4 +1,4 @@
-<!-- Generált fájl — forrás: mtxszamla.hu 0.40.3. Ne szerkessze kézzel. -->
+<!-- Generált fájl — forrás: mtxszamla.hu 0.41.0. Ne szerkessze kézzel. -->
 
 # Connecting to MCP step by step
 
@@ -124,7 +124,10 @@ allowed currencies, VAT rates and payment methods, and the `test_mode` flag
 The flow of one invoice: `get_context` → `search_partners` (or `create_partner`) →
 `create_invoice_draft` → `finalize_invoice` with `confirm=false` (preview) → after
 the user's approval, `finalize_invoice` with `confirm=true` and the preview's
-`preview_hash`. Issuing is irreversible.
+`preview_hash`. Issuing is irreversible. By default, live connections also require the company
+administrator’s approval to issue invoices and send invoice emails. In that case,
+`confirm=true` returns `pending_approval: true`, and the invoice is issued or the
+email is sent after approval.
 
 ## Troubleshooting
 

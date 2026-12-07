@@ -1,4 +1,4 @@
-<!-- Generált fájl — forrás: mtxszamla.hu 0.40.3. Ne szerkessze kézzel. -->
+<!-- Generált fájl — forrás: mtxszamla.hu 0.41.0. Ne szerkessze kézzel. -->
 
 # Változásnapló / Changelog
 
@@ -11,6 +11,22 @@ The repository follows two independent versions: the **MCP tool schema**
 shipped each change is in brackets. The REST API major version is still `v1`.
 
 ## MCP tool-séma / MCP tool schema
+
+### 2.6.0 (0.41.0)
+
+- HU: éles kapcsolaton a `finalize_invoice` és a `send_invoice_email` `confirm=true`
+  hívása alapértelmezés szerint a cég adminisztrátorának jóváhagyására vár: a válasz
+  `pending_approval: true` és `approval` (nem hiba). Új kimeneti mezők: `approval_required`
+  mindkét eszköz előnézetén, `pending_approval` és `approval` a `send_invoice_email`-en,
+  `email_approval` a `get_invoice` számláján. Elutasított levélküldési kérés esetén a hibakód `approval-rejected`.
+  A meglévő mezők változatlanok, új kötelező bemeneti mező nincs.
+- EN: on a live connection, calls to `finalize_invoice` and
+  `send_invoice_email` with `confirm=true` wait for the company administrator's approval by default: the
+  response is `pending_approval: true` with `approval` (not an error). New output fields:
+  `approval_required` on the preview of both tools, `pending_approval` and `approval` on
+  `send_invoice_email`, and `email_approval` on the invoice returned by `get_invoice`. A
+  rejected email request returns `approval-rejected`. Existing fields are unchanged, and there are
+  no new required input fields.
 
 ### 2.5.0 (0.37.0)
 

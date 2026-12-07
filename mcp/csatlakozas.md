@@ -1,4 +1,4 @@
-<!-- Generált fájl — forrás: mtxszamla.hu 0.40.3. Ne szerkessze kézzel. -->
+<!-- Generált fájl — forrás: mtxszamla.hu 0.41.0. Ne szerkessze kézzel. -->
 
 # MCP-csatlakozás lépésről lépésre
 
@@ -125,7 +125,10 @@ jelzés látszik (TESZT-kulcsnál `true`).
 Egy számla menete: `get_context` → `search_partners` (vagy `create_partner`) →
 `create_invoice_draft` → `finalize_invoice` `confirm=false`-szal (előnézet) →
 a felhasználó jóváhagyása után `finalize_invoice` `confirm=true`-val és az
-előnézet `preview_hash`-ével. A kiállítás visszafordíthatatlan.
+előnézet `preview_hash`-ével. A kiállítás visszafordíthatatlan. Éles
+kapcsolaton alapértelmezés szerint a cég adminisztrátorának is jóvá kell hagynia a
+kiállítást és a levélküldést: ilyenkor a `confirm=true` `pending_approval: true`
+választ ad. A rendszer csak a jóváhagyás után állítja ki a számlát vagy küldi el a levelet.
 
 ## Hibaelhárítás
 
