@@ -1,4 +1,4 @@
-<!-- Generált fájl — forrás: mtxszamla.hu 0.41.0. Ne szerkessze kézzel. -->
+<!-- Generált fájl — forrás: mtxszamla.hu 0.41.2. Ne szerkessze kézzel. -->
 
 # mtxszamla — MCP-integráció: számlázás AI-ügynökből
 
@@ -792,8 +792,11 @@ létrehozott kulccsal használható; REST-kulccsal a `/mcp` HTTP `403 key-kind-m
 választ ad. Fordítva is: MCP-kulccsal a REST API hívása `403 key-kind-mismatch`. Így egy
 AI-ügynök REST-kulccsal nem kerülheti meg a védelmeket.
 
-**Kikapcsolható többletvédelmek (0.14.0, alapból KI).** A cég adminja kapcsolatonként
-bekapcsolhatja:
+**További védelmek (0.14.0; az adminisztrátori jóváhagyás új alapbeállítása: 0.41.0).**
+A cég adminisztrátora kapcsolatonként állíthatja be ezeket a védelmeket. A
+partner-engedélylista és a forrás-ellenőrzés alapértelmezés szerint ki van kapcsolva;
+a számla kiállításához és e-mailes küldéséhez szükséges adminisztrátori jóváhagyás
+éles kapcsolaton alapértelmezés szerint be van kapcsolva, tesztkapcsolaton ki van kapcsolva:
 
 | Védelem | Működés | Hibakód |
 |---|---|---|
